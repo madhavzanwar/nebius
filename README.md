@@ -47,7 +47,7 @@ Only PNG, JPEG and WebP files inside the project's own repository are read, at m
 
 ## The test set
 
-`web/engine/eval/cases.json` holds 21 failures from real test runs of 10 public projects, each with the log and the right answer.
+`web/engine/eval/cases.json` holds 21 failures from real test runs of 11 public projects, each with the log and the right answer.
 
 ```bash
 cd web
