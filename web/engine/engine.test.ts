@@ -324,6 +324,16 @@ describe("choosing another Python", () => {
     expect(fix(block("sudo pip3 install tiny\npython3 a.py"), "a.py", "ModuleNotFoundError: No module named 'imp'")).toBeNull();
   });
 
+  it("moves the line between old and new versions when the new Python cannot build the old one either", () => {
+    const files = { "requirements.txt": 'numba==0.45.0; python_version < "3.12"\nnumba>=0.45.0; python_version >= "3.12"\n' };
+    const guide = block("pip install -r requirements.txt");
+    const steps = read(guide);
+    const log = ["Collecting numba==0.45.0", "  Using cached numba-0.45.0.tar.gz", "  ERROR: Failed building wheel for numba"].map((text) => ({ level: "output" as const, text }));
+    const problem = { diagnosis: diagnose(log, "3.8"), step: steps.at(-1)!, command: "pip install -r requirements.txt", log };
+    const fixed = proposeFix({ guidePath: "README.md", files: { "README.md": guide, ...files }, tree: [] }, problem, steps)!;
+    expect(fixed.files).toEqual({ "requirements.txt": files["requirements.txt"].replaceAll("3.12", "3.8") });
+  });
+
   it("reads from pip which Python a missing version needs", () => {
     const pip = "ERROR: Ignored the following versions that require a different python version: 1.7.3 Requires-Python >=3.7,<3.11; 1.8.0 Requires-Python >=3.8,<3.11\nERROR: Could not find a version that satisfies the requirement scipy==1.8.0 (from versions: 1.7.0)\nERROR: No matching distribution found for scipy==1.8.0";
     expect(fix(block("pip install scipy==1.8.0"), "scipy", pip)!.python).toBe("3.10");

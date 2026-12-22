@@ -18,7 +18,7 @@ import { type Run, runs, save } from "./store";
 const exec = promisify(execFile);
 const MAX_RUNS = 2;
 const MAX_LINES = 1500;
-const MAX_FIXES = 4;
+const MAX_FIXES = 5;
 const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 /** Training examples can run for days. Working for this long without an error counts as working. */
 const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;

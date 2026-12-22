@@ -36,7 +36,7 @@ Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to s
 1. Fixed rules solve the problems they know with the smallest change. For the rest, Nemotron on Nebius Token Factory reads the log and the guide, explains the cause and may propose a change.
    Its explanation is kept only if it quotes a real line of the log. Its change is tested only if it keeps every step, adds no new web address and installs no unknown package.
    When the log shows that the project does not run on this Python version, and changing the pins cannot help or did not, the last resort is an environment with another Python. The guide then installs it with [uv](https://github.com/astral-sh/uv), which needs no change to the system. The version comes from evidence, in this order: a Python where the same steps worked, a version the project names (`tox.ini`, CI files, package data, README), the closest version that the error allows. uv offers Python 3.8 and newer.
-2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to four fixes.
+2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to five fixes.
 3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch.
 
 Only the README and dependency lists (`requirements*.txt`, `setup.py`, `setup.cfg`, `pyproject.toml`) can change, never the project's code. A missing package is added only if the project lists it or it is on a short list of well-known ones, because an unknown name on PyPI could be harmful.
