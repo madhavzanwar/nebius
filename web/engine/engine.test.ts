@@ -76,6 +76,7 @@ describe("explaining a failure", () => {
     ["ModuleNotFoundError: No module named 'cv2'", "guide", "The guide never installs opencv-python"],
     ["ERROR: No matching distribution found for torch==1.13.1", "guide", "torch==1.13.1 is not available for Python 3.12"],
     ["AttributeError: module 'numpy' has no attribute 'float'", "guide", "The code does not work with the current NumPy"],
+    ["ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions.", "guide", "The code does not work with the current NumPy"],
     ["AssertionError: Torch not compiled with CUDA enabled", "untested", "This step needs a GPU"],
     ["curl: (6) Could not resolve host: huggingface.co", "untested", "Could not reach huggingface.co"],
     ["bash: line 3: conda: command not found", "untested", "This machine does not have conda"],

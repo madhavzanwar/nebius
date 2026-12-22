@@ -114,6 +114,15 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /setting an array element with a sequence\. The requested array has an inhomogeneous shape/,
+    kind: "guide",
+    explain: () => ({
+      title: "The code does not work with the current NumPy",
+      cause: "It builds an array from rows of different lengths, which NumPy 1.24 and newer refuse. The guide does not limit the version.",
+      fix: "Pin a NumPy version older than 1.24 where Python allows it, or update the code.",
+    }),
+  },
+  {
     pattern: /(?:AttributeError: module '([\w.]+)' has no attribute|ImportError: cannot import name '[\w.]+' from (?:partially initialized module )?'([\w.]+)')/,
     kind: "guide",
     explain: (m) => ({
