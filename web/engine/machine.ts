@@ -40,6 +40,12 @@ const extraCa = () => {
   return path && existsSync(path) ? path : null;
 };
 
+/** A pip mirror of your own, so that big packages are fetched once. Machines can only read from it. */
+const pipIndex = () => process.env.TEST_MACHINE_PIP_INDEX || null;
+
+/** Fixed addresses for some hosts, as "host=ip,host=ip", for networks that only reach them through a relay. */
+const extraHosts = () => (process.env.TEST_MACHINE_HOSTS ?? "").split(",").filter((pair) => /^[\w.-]+=[\d.]+$/.test(pair));
+
 const ENV = {
   DEBIAN_FRONTEND: "noninteractive",
   MPLBACKEND: "Agg",
@@ -80,16 +86,22 @@ export class Container {
       "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
       "--memory", "6g", "--cpus", "2", "--pids-limit", "2048",
       ...downloads.mounts,
+      ...extraHosts().flatMap((pair) => ["--add-host", pair.replace("=", ":")]),
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
       ...(ca ? ["--volume", `${ca}:/usr/local/share/ca-certificates/extra.crt:ro`, "--env", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "--env", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"] : []),
       // The container removes itself even if this server dies.
       machine.image, "sleep", "7200",
     ]);
     const container = new Container(name);
-    if (ca) {
-      await run("docker", ["exec", "--user", "root", name, "sh", "-c",
-        "cat /usr/local/share/ca-certificates/extra.crt >> /etc/ssl/certs/ca-certificates.crt && printf '[global]\\ncert = /etc/ssl/certs/ca-certificates.crt\\n' > /etc/pip.conf"]);
-    }
+    const index = pipIndex();
+    const pipConf = [
+      "[global]",
+      ...(ca ? ["cert = /etc/ssl/certs/ca-certificates.crt"] : []),
+      ...(index ? [`index-url = ${index}`, `trusted-host = ${new URL(index).hostname}`] : []),
+    ].join("\n");
+    if (ca || index)
+      await run("docker", ["exec", "--user", "root", "--env", `PIP_CONF=${pipConf}`, name, "sh", "-c",
+        `${ca ? "cat /usr/local/share/ca-certificates/extra.crt >> /etc/ssl/certs/ca-certificates.crt && " : ""}printf '%s\\n' "$PIP_CONF" > /etc/pip.conf`]);
     return container;
   }
 

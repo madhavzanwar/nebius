@@ -26,6 +26,8 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 | `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
 | `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
+| `TEST_MACHINE_PIP_INDEX` | Address of a pip mirror, such as proxpi or devpi, so big packages are fetched once | none |
+| `TEST_MACHINE_HOSTS` | Fixed addresses for hosts that are only reachable through a relay, as `host=ip,host=ip` | none |
 
 Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to start. The key stays on the server and never reaches the browser or a test machine. Check the key with `npm run nemotron`.
 
