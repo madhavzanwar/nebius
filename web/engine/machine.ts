@@ -46,9 +46,14 @@ const pipIndex = () => process.env.TEST_MACHINE_PIP_INDEX || null;
 /** Fixed addresses for some hosts, as "host=ip,host=ip", for networks that only reach them through a relay. */
 const extraHosts = () => (process.env.TEST_MACHINE_HOSTS ?? "").split(",").filter((pair) => /^[\w.-]+=[\d.]+$/.test(pair));
 
+/** Each machine may use this many CPUs. */
+const CPUS = "2";
+
 const ENV = {
   DEBIAN_FRONTEND: "noninteractive",
   MPLBACKEND: "Agg",
+  // A container still sees every CPU of the host. With one thread for each, PyTorch and NumPy only slow themselves down.
+  OMP_NUM_THREADS: CPUS,
   PIP_DISABLE_PIP_VERSION_CHECK: "1",
   PIP_PROGRESS_BAR: "off",
   PYTHONUNBUFFERED: "1",
@@ -90,7 +95,7 @@ export class Container {
     const ca = extraCa();
     await run("docker", [
       "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
-      "--memory", "6g", "--cpus", "2", "--pids-limit", "2048",
+      "--memory", "6g", "--cpus", CPUS, "--pids-limit", "2048",
       ...downloads.mounts,
       ...extraHosts().flatMap((pair) => ["--add-host", pair.replace("=", ":")]),
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
@@ -166,14 +171,24 @@ export class Container {
     return full;
   }
 
-  /** Runs a command and stops it once `file` is there and no longer grows. The answer is then "ready". */
+  /**
+   * Runs a command and stops it once `file` is there and no longer grows. The answer is then "ready".
+   * A file that appears just before the limit still gets a minute to be written completely.
+   */
   async execUntil(file: string, command: string, limitSeconds: number, onLine: (text: string) => void): Promise<Outcome | "ready"> {
     const size = `$(du -sb -- ${quote(file)} | cut -f1)`;
     // The parent of the shell is `timeout`, which passes the signal on to everything the command started.
-    const watcher = `rm -f /tmp/.file-ready; until [ -s ${quote(file)} ] && old=${size} && sleep 5 && [ "$old" = "${size}" ]; do sleep 1; done; touch /tmp/.file-ready; kill $PPID`;
-    const outcome = await this.exec(command, limitSeconds, onLine, undefined, watcher);
+    const watcher = [
+      "SECONDS=0; rm -f /tmp/.file-ready",
+      `until [ -s ${quote(file)} ]; do [ $SECONDS -lt ${limitSeconds} ] || kill $PPID; sleep 1; done`,
+      `until old=${size}; sleep 5; [ "$old" = "${size}" ]; do :; done`,
+      "touch /tmp/.file-ready; kill $PPID",
+    ].join("; ");
+    const started = Date.now();
+    const outcome = await this.exec(command, limitSeconds + 60, onLine, undefined, watcher);
     if (outcome === "passed") return outcome;
-    return (await this.exec("[ -e /tmp/.file-ready ]", 30, () => {})) === "passed" ? "ready" : outcome;
+    if ((await this.exec("[ -e /tmp/.file-ready ]", 30, () => {})) === "passed") return "ready";
+    return Date.now() - started >= limitSeconds * 1000 ? "timeout" : "failed";
   }
 
   /** Pictures that appeared in the home folder since `mark` was called. */
