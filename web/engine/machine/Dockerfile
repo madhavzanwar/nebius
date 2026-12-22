@@ -8,3 +8,5 @@ RUN apt-get update \
 RUN useradd -m -s /bin/bash dev && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev
 USER dev
 WORKDIR /home/dev
+# A new volume takes over the owner of the folder it covers.
+RUN mkdir -p .cache/pip

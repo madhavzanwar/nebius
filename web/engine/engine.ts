@@ -9,14 +9,14 @@ import { type Diagnosis, diagnose, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
 import { type GuideStep, readGuide } from "./guide";
-import { checkMachines, Container, EngineError, MACHINES, type TestMachine } from "./machine";
+import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
 const MAX_RUNS = 2;
 const MAX_LINES = 1500;
 const MAX_FIXES = 4;
-const SETUP_LIMIT = 15 * 60;
+const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 /** Training examples can run for days. Working for this long without an error counts as working. */
 const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
 
@@ -88,12 +88,13 @@ function emit(run: Run, event: Unstamped): void {
 async function testAndFix(run: Run, original: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
   const versions = [original];
+  const downloads = new Downloads();
   let steps = firstSteps;
   try {
     for (let attempt = 0; ; attempt++) {
       const project = versions[attempt];
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
-      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, attempt, project, original, steps, m)))).filter((p) => p !== null);
+      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, steps, m)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
@@ -114,6 +115,8 @@ async function testAndFix(run: Run, original: Project, commit: string, firstStep
     }
   } catch (error) {
     console.error("The run stopped early", error);
+  } finally {
+    await downloads.remove();
   }
 
   const best = bestAttempt(run);
@@ -141,6 +144,7 @@ type MachineProblem = Problem & { machine: string };
 /** Follows the steps on one fresh machine. Returns the problem that stopped it, or null if all steps worked. */
 async function testMachine(
   run: Run,
+  downloads: Downloads,
   attempt: number,
   project: Project,
   original: Project,
@@ -163,7 +167,7 @@ async function testMachine(
       emit(run, { type: "step.started", ...at });
       if (step.note) write("output", step.note);
       try {
-        container ??= await Container.start(machine);
+        container ??= await Container.start(machine, downloads);
         for (const command of step.commands) {
           write("command", command);
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;

@@ -51,16 +51,35 @@ const ENV = {
 
 export type Outcome = "passed" | "failed" | "timeout";
 
+/**
+ * Files pip already downloaded during one run, shared by its machines so that a retest does not
+ * fetch gigabytes again. Never shared between runs: one project's code could tamper with it.
+ */
+export class Downloads {
+  private readonly names = ["dev", "root"].map((user) => `${LABEL}-${randomUUID().slice(0, 12)}-${user}`);
+
+  /** pip only uses a cache folder that belongs to its user, so sudo needs its own. */
+  get mounts(): string[] {
+    const [dev, root] = this.names;
+    return ["--volume", `${dev}:/home/dev/.cache/pip`, "--volume", `${root}:/root/.cache/pip`];
+  }
+
+  async remove(): Promise<void> {
+    await run("docker", ["volume", "rm", "--force", ...this.names]).catch(() => {});
+  }
+}
+
 /** One throwaway container. The project's code runs in here and gets no keys and no host files. */
 export class Container {
   private constructor(private readonly name: string) {}
 
-  static async start(machine: TestMachine): Promise<Container> {
+  static async start(machine: TestMachine, downloads: Downloads): Promise<Container> {
     const name = `${LABEL}-${randomUUID().slice(0, 12)}`;
     const ca = extraCa();
     await run("docker", [
       "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
       "--memory", "6g", "--cpus", "2", "--pids-limit", "2048",
+      ...downloads.mounts,
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
       ...(ca ? ["--volume", `${ca}:/usr/local/share/ca-certificates/extra.crt:ro`, "--env", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "--env", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"] : []),
       // The container removes itself even if this server dies.

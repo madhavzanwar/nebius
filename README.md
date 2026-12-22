@@ -17,11 +17,12 @@ npm run dev
 
 Open http://localhost:3000. Without Docker, the sample run still works.
 
-Testing a project runs its code. Each machine is a throwaway container with limits on memory, CPU and processes, and it gets no keys and no files from the host. It can still reach the network, so keep the server on your own computer and do not open it to the internet.
+Testing a project runs its code. Each machine is a throwaway container, and the machines of one run share only their pip downloads. Every machine has limits on memory, CPU and processes, and it gets no keys and no files from the host. It can still reach the network, so keep the server on your own computer and do not open it to the internet.
 
 | Setting | Meaning | Default |
 |---|---|---|
 | `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working | 180 |
+| `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested" | 1800 |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
 
 ## How a fix is made

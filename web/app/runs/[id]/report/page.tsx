@@ -8,7 +8,7 @@ import { RunHeader } from "@/components/run-header";
 import { buttonClass } from "@/components/ui";
 import { findRun } from "@/engine/store";
 import { toPatch } from "@/lib/diff";
-import { machineName, passCount, replay } from "@/lib/run";
+import { countStatus, machineName, passCount, replay } from "@/lib/run";
 import { sampleEvents, samplePlan, sampleReport } from "@/lib/sample";
 
 async function load(id: string) {
@@ -32,6 +32,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
   const title = fixed
     ? `Working machines went from ${passCount(plan, attempts[0])} to ${passCount(plan, attempts[best!])} of ${plan.machines.length}`
     : resultTitle(plan, attempts[0], "original");
+  const unfinished = attempts.slice(1).some((a) => countStatus(plan, a, "untested") > 0);
   const machineList = (ids: string[]) =>
     ids.map((id) => machineName(plan.machines.find((m) => m.id === id)!)).join(" and ");
   const guide = report.changes.find((c) => c.path === report.guidePath);
@@ -58,7 +59,9 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
         <Comparison plan={plan} attempts={attempts} />
         {attempts.length > 1 && !fixed && (
           <p className="max-w-[80ch] text-muted">
-            We tried to fix the guide, but no change made more machines work. That is why there is no patch.
+            {unfinished
+              ? "We changed the guide, but the new test could not finish on every machine. There is no patch until it does."
+              : "We tried to fix the guide, but no change made more machines work. That is why there is no patch."}
           </p>
         )}
       </div>
