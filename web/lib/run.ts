@@ -26,9 +26,13 @@ export interface Finding {
   kind: FindingKind;
   title: string;
   cause: string;
+  /** What was changed, or for an open problem what someone could try */
   fix: string;
+  /** fixed: gone on fresh machines. partly: gone on some of them, but not on `stillOn`. */
+  outcome: "fixed" | "partly" | "open";
+  stillOn: string[];
   machines: string[];
-  evidence: { machine: string; step: string; text: string };
+  evidence: { attempt: number; machine: string; step: string; text: string };
 }
 
 export interface RunPlan {
@@ -40,21 +44,29 @@ export interface RunPlan {
   steps: Step[];
 }
 
-export interface RunReport {
-  guidePath: string;
+export interface FileChange {
+  path: string;
   before: string;
   after: string;
+}
+
+export interface RunReport {
+  guidePath: string;
+  /** What to change, the guide first. Empty when no tested change made more machines work. */
+  changes: FileChange[];
   findings: Finding[];
 }
 
-/** `t` is seconds since the run began. `attempt` is 0 for the original guide, 1 for the fixed one. */
+/** `t` is seconds since the run began. `attempt` is 0 for the original guide, then one more per fix. */
 export type RunEvent = { t: number } & (
-  | { type: "attempt.started"; attempt: number }
+  /** `steps` is set when a fix changed the steps of the guide */
+  | { type: "attempt.started"; attempt: number; steps?: Step[] }
   | { type: "step.started"; attempt: number; machine: string; step: string }
   | { type: "log"; attempt: number; machine: string; step: string; level: LogLevel; text: string }
   | { type: "step.finished"; attempt: number; machine: string; step: string; status: "passed" | "failed" | "untested" }
   | { type: "fix.started" }
-  | { type: "run.finished" }
+  /** `best` is the attempt whose guide the report recommends */
+  | { type: "run.finished"; best?: number }
 );
 
 export interface LogLine {
@@ -77,9 +89,15 @@ export interface RunState {
   /** Seconds on the run's own clock */
   clock: number;
   attempts: Attempt[];
+  /** The steps of each attempt */
+  steps: Step[][];
+  best: number | null;
 }
 
-export const initialState: RunState = { phase: "waiting", clock: 0, attempts: [] };
+export const initialState: RunState = { phase: "waiting", clock: 0, attempts: [], steps: [], best: null };
+
+/** The plan as it was for one attempt. */
+export const planOf = (plan: RunPlan, state: RunState, attempt: number): RunPlan => ({ ...plan, steps: state.steps[attempt] ?? plan.steps });
 
 const emptyAttempt = (plan: RunPlan): Attempt =>
   Object.fromEntries(
@@ -106,8 +124,10 @@ export function applyEvent(plan: RunPlan, previous: RunState, event: RunEvent): 
   switch (event.type) {
     case "attempt.started": {
       const attempts = [...state.attempts];
-      attempts[event.attempt] = emptyAttempt(plan);
-      return { ...state, phase: "testing", attempts };
+      const steps = [...state.steps];
+      steps[event.attempt] = event.steps ?? plan.steps;
+      attempts[event.attempt] = emptyAttempt({ ...plan, steps: steps[event.attempt] });
+      return { ...state, phase: "testing", attempts, steps };
     }
     case "step.started":
       return patchCell(state, event, (c) => ({ ...c, status: "running", startedAt: event.t }));
@@ -117,8 +137,8 @@ export function applyEvent(plan: RunPlan, previous: RunState, event: RunEvent): 
       let next = patchCell(state, event, (c) => ({ ...c, status: event.status, endedAt: event.t }));
       if (event.status !== "passed") {
         // Later steps depend on this one, so that machine stops here.
-        const index = plan.steps.findIndex((s) => s.id === event.step);
-        for (const step of plan.steps.slice(index + 1)) {
+        const { steps } = planOf(plan, state, event.attempt);
+        for (const step of steps.slice(steps.findIndex((s) => s.id === event.step) + 1)) {
           next = patchCell(next, { ...event, step: step.id }, (c) => ({ ...c, status: "skipped" }));
         }
       }
@@ -127,7 +147,7 @@ export function applyEvent(plan: RunPlan, previous: RunState, event: RunEvent): 
     case "fix.started":
       return { ...state, phase: "fixing" };
     case "run.finished":
-      return { ...state, phase: "finished" };
+      return { ...state, phase: "finished", best: event.best ?? state.attempts.length - 1 };
   }
 }
 

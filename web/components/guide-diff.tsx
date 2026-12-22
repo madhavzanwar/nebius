@@ -1,5 +1,6 @@
 import clsx from "clsx";
-import { type DiffLine, diffLines } from "@/lib/diff";
+import { Fragment } from "react";
+import { type DiffLine, diffLines, toHunks } from "@/lib/diff";
 
 const sign = { same: " ", removed: "-", added: "+" };
 const spoken = { same: "", removed: "Removed: ", added: "Added: " };
@@ -42,32 +43,42 @@ export function GuideDiff({ path, before, after }: { path: string; before: strin
         className="overflow-x-auto bg-inset py-2 font-mono text-code -outline-offset-2 focus-visible:-outline-offset-2"
       >
         <ol className="w-max min-w-full">
-          {lines.map((line, i) => (
-            <li
-              key={i}
-              className={clsx("flex", line.kind === "added" && "bg-pass/12", line.kind === "removed" && "bg-fail/12")}
-            >
-              {[line.oldNumber, line.newNumber].map((n, column) => (
-                <span
-                  key={column}
-                  aria-hidden
-                  className={clsx(
-                    "w-10 shrink-0 pr-2.5 text-right select-none",
-                    line.kind === "added" ? "bg-pass/24" : line.kind === "removed" ? "bg-fail/24" : "text-faint",
-                    column === 0 && "max-sm:hidden",
-                  )}
+          {toHunks(lines).map((hunk, h) => (
+            <Fragment key={h}>
+              {h > 0 && (
+                <li className="my-2 border-y border-line bg-surface py-0.5 pl-4 text-faint">
+                  <span aria-hidden>⋯</span>
+                  <span className="sr-only">Unchanged lines left out</span>
+                </li>
+              )}
+              {hunk.map((line, i) => (
+                <li
+                  key={i}
+                  className={clsx("flex", line.kind === "added" && "bg-pass/12", line.kind === "removed" && "bg-fail/12")}
                 >
-                  {n}
-                </span>
+                  {[line.oldNumber, line.newNumber].map((n, column) => (
+                    <span
+                      key={column}
+                      aria-hidden
+                      className={clsx(
+                        "w-10 shrink-0 pr-2.5 text-right select-none",
+                        line.kind === "added" ? "bg-pass/24" : line.kind === "removed" ? "bg-fail/24" : "text-faint",
+                        column === 0 && "max-sm:hidden",
+                      )}
+                    >
+                      {n}
+                    </span>
+                  ))}
+                  <span aria-hidden className="w-7 shrink-0 text-center text-muted select-none">
+                    {sign[line.kind]}
+                  </span>
+                  <span className={clsx("pr-4 whitespace-pre", line.kind === "same" && "text-muted")}>
+                    <span className="sr-only select-none">{spoken[line.kind]}</span>
+                    <Text line={line} />
+                  </span>
+                </li>
               ))}
-              <span aria-hidden className="w-7 shrink-0 text-center text-muted select-none">
-                {sign[line.kind]}
-              </span>
-              <span className={clsx("pr-4 whitespace-pre", line.kind === "same" && "text-muted")}>
-                <span className="sr-only select-none">{spoken[line.kind]}</span>
-                <Text line={line} />
-              </span>
-            </li>
+            </Fragment>
           ))}
         </ol>
       </div>

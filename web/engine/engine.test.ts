@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "@/lib/run";
-import { addFinding, diagnose, isErrorLine } from "./diagnose";
+import { diagnose, isErrorLine } from "./diagnose";
+import { Findings } from "./findings";
+import { type Project, proposeFix } from "./fix";
 import { readGuide } from "./guide";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
@@ -93,17 +94,105 @@ describe("explaining a failure", () => {
     ).title).toBe("Could not reach download.pytorch.org");
   });
 
-  it("joins machines with the same problem at the same step", () => {
-    const findings: Finding[] = [];
-    const d = why("ModuleNotFoundError: No module named 'regex'");
-    addFinding(findings, d, "a", "s3");
-    addFinding(findings, d, "b", "s3");
-    addFinding(findings, d, "c", "s4");
-    expect(findings.map((f) => f.machines)).toEqual([["a", "b"], ["c"]]);
-  });
-
   it("marks only real error lines", () => {
     expect(["ERROR: x", "ValueError: x", "fatal: x", "Traceback (most recent call last):"].every(isErrorLine)).toBe(true);
     expect(["Installing error-prone", "0 errors", "Downloading exceptiongroup"].some(isErrorLine)).toBe(false);
+  });
+});
+
+/** Fails at the command that contains `failing`, applies the fix, and reads the changed guide again. */
+function fix(guide: string, failing: string, error: string, files: Record<string, string> = {}, tree: string[] = []) {
+  const project: Project = { guidePath: "README.md", files: { "README.md": guide, ...files }, tree };
+  const steps = read(guide);
+  const step = steps.find((s) => s.commands.some((c) => c.includes(failing)))!;
+  const log = error.split("\n").map((text) => ({ level: "output" as const, text }));
+  const problem = { diagnosis: diagnose(log, "3.12"), step, command: step.commands.find((c) => c.includes(failing))!, log };
+  const result = proposeFix(project, problem, steps);
+  if (!result) return null;
+  const after = { ...project.files, ...result.files };
+  return { ...result, after, commands: read(after["README.md"]).slice(1).flatMap((s) => s.commands) };
+}
+
+describe("fixing a guide", () => {
+  it("replaces sudo pip with an environment, in the guide's own style", () => {
+    const guide = "## Install\n    $ cd Tiny-Model\n    $ sudo pip3 install -r requirements.txt\n    $ python3 a.py";
+    const fixed = fix(guide, "sudo", "error: externally-managed-environment")!;
+    expect(fixed.commands).toEqual(["python3 -m venv .venv", "source .venv/bin/activate", "pip3 install -r requirements.txt", "python3 a.py"]);
+    expect(fixed.after["README.md"]).toContain("    $ source .venv/bin/activate\n    $ pip3 install");
+  });
+
+  it("renames sklearn only where it is a dependency", () => {
+    const fixed = fix(block("pip install -r requirements.txt"), "pip", "The 'sklearn' PyPI package is deprecated", {
+      "requirements.txt": "numpy\nsklearn\nsklearn-extra\n",
+      "setup.py": "import sklearn\nsetup(install_requires=['sklearn>=0.2'])",
+    })!;
+    expect(fixed.after["requirements.txt"]).toBe("numpy\nscikit-learn\nsklearn-extra\n");
+    expect(fixed.after["setup.py"]).toBe("import sklearn\nsetup(install_requires=['scikit-learn>=0.2'])");
+  });
+
+  it("modernises setup.py install", () => {
+    expect(fix("    $ python setup.py install", "setup.py", "ModuleNotFoundError: No module named 'setuptools'")!.commands).toContain("pip install .");
+  });
+
+  it("adds a missing package after the other installs", () => {
+    const guide = `${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install -e .")}\n${block("import tiny", "python")}`;
+    expect(fix(guide, "import tiny", "ModuleNotFoundError: No module named 'numpy'")!.after["README.md"]).toContain("pip install -e .\npip install numpy\n```");
+  });
+
+  it("uses the project's own list when the guide forgot it, and adds a block before the example", () => {
+    const fixed = fix(`## Start\nTry it:\n\n${block("import tiny", "python")}`, "import tiny", "ModuleNotFoundError: No module named 'regex'", { "requirements.txt": "regex\ntiktoken" })!;
+    expect(fixed.commands.slice(2)).toEqual(["pip install -r requirements.txt", "python - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE"]);
+  });
+
+  it("never installs an unknown name or the project's own folder from PyPI", () => {
+    expect(fix(block("python3 a.py"), "a.py", "ModuleNotFoundError: No module named 'some_helper'")).toBeNull();
+    expect(fix(block("python3 a.py"), "a.py", "ModuleNotFoundError: No module named 'timm'", {}, ["timm/__init__.py"])).toBeNull();
+  });
+
+  it("moves a pin to the closest newer version that exists", () => {
+    const fixed = fix(block("pip install torch==1.13.1 torchvision==1.13.1"), "torch", "ERROR: Could not find a version that satisfies the requirement torch==1.13.1 (from versions: 2.10.0, 2.2.0+cpu, 2.2.0rc1, 1.9.0)\nERROR: No matching distribution found for torch==1.13.1")!;
+    expect(fixed.commands.at(-1)).toBe("pip install torch==2.2.0 torchvision==1.13.1");
+  });
+
+  it("limits NumPy only where that version exists", () => {
+    const ragged = "ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions.";
+    expect(fix(block("python3 a.py"), "a.py", ragged, { "requirements.txt": "scipy\nnumpy\n" })!.after["requirements.txt"]).toBe(
+      'scipy\nnumpy<1.24; python_version < "3.12"\nnumpy; python_version >= "3.12"\n',
+    );
+  });
+
+  it("leaves an unknown error alone", () => {
+    expect(fix(block("python3 a.py"), "a.py", "RuntimeError: shapes do not match")).toBeNull();
+  });
+});
+
+describe("reporting problems over several attempts", () => {
+  const seen = (title: string, machine: string, step = "Install") => ({
+    diagnosis: { kind: "guide" as const, rule: "other" as const, title, cause: "", fix: "Try this.", text: "" },
+    step: { id: "s1", name: step, kind: "setup" as const, commands: [] },
+    command: "", log: [], machine,
+  });
+
+  it("joins machines, and calls a problem fixed only when it is gone from the recommended attempt", () => {
+    const f = new Findings();
+    [seen("A", "m1"), seen("A", "m2"), seen("B", "m1", "Run")].forEach((p) => f.add(0, p));
+    expect(f.unique([seen("A", "m1"), seen("A", "m2")])).toHaveLength(1);
+    f.applied(0, seen("A", "m1"), "Did A.");
+    f.applied(0, seen("B", "m1", "Run"), "Did B.");
+    f.add(1, seen("B", "m1", "Run"));
+    f.add(2, seen("C", "m1"));
+    expect(f.report(1).map((x) => [x.title, x.machines, x.outcome, x.fix])).toEqual([
+      ["A", ["m1", "m2"], "fixed", "Did A."],
+      ["B", ["m1"], "open", "Try this."],
+    ]);
+    expect(f.report(0).every((x) => x.outcome === "open")).toBe(true);
+  });
+
+  it("says where a problem remains when a fix helped only some machines", () => {
+    const f = new Findings();
+    [seen("A", "m1"), seen("A", "m2")].forEach((p) => f.add(0, p));
+    f.applied(0, seen("A", "m1"), "Did A.");
+    f.add(1, seen("A", "m2"));
+    expect(f.report(1)[0]).toMatchObject({ outcome: "partly", stillOn: ["m2"], fix: "Did A." });
   });
 });

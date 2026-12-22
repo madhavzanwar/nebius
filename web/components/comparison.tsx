@@ -27,7 +27,7 @@ export function Comparison({ plan, attempts }: { plan: RunPlan; attempts: Attemp
           {attempts.map((attempt, i) => (
             <tr key={i} className="border-t border-line">
               <th scope="row" className="px-3 py-3 font-medium sm:px-4">
-                {attemptName(i)}
+                {attemptName(i, attempts.length)}
                 <span className="block text-caption font-normal text-muted">
                   {passCount(plan, attempt)} of {plan.machines.length} work
                 </span>
@@ -52,4 +52,5 @@ export function resultTitle(plan: RunPlan, attempt: Attempt, guide: "original" |
   return untested > 0 ? `${result}, ${untested} not tested` : result;
 }
 
-export const attemptName = (index: number): string => (index === 0 ? "Original guide" : "Fixed guide");
+export const attemptName = (index: number, total: number): string =>
+  index === 0 ? "Original guide" : total > 2 ? `Fix ${index}` : "Fixed guide";

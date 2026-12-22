@@ -40,10 +40,16 @@ describe("diff", () => {
     expect(added.text.slice(...added.changed!)).toBe(" or newer");
   });
 
-  it("makes a patch that git applies", () => {
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+  const { path: guidePath, ...sample } = sampleReport.changes[0];
+  it.each([
+    ["the sample", sample.before, sample.after],
+    ["two distant changes", `${long}\n`, `first\n${long.replace("line 30\n", "")}\n`],
+    ["no newline at the end", long, `${long.replace("line 5", "five")}\nnumpy`],
+    ["a newline added at the end", long, `${long}\n`],
+  ])("makes a patch that git applies: %s", (_, before, after) => {
     const dir = mkdtempSync(path.join(tmpdir(), "patch-"));
     try {
-      const { guidePath, before, after } = sampleReport;
       writeFileSync(path.join(dir, guidePath), before);
       execFileSync("git", ["apply", "-"], { cwd: dir, input: toPatch(guidePath, before, after) });
       expect(readFileSync(path.join(dir, guidePath), "utf8")).toBe(after);

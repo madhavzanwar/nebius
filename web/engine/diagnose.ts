@@ -1,6 +1,13 @@
-import type { Finding, FindingKind, LogLine } from "@/lib/run";
+import type { FindingKind, LogLine } from "@/lib/run";
+
+export type RuleName =
+  | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "other";
 
 export interface Diagnosis {
+  rule: RuleName;
+  /** The package, module or program it is about */
+  subject?: string;
   kind: FindingKind;
   title: string;
   cause: string;
@@ -12,7 +19,9 @@ export interface Diagnosis {
 interface Rule {
   pattern: RegExp;
   kind: FindingKind;
-  explain: (m: RegExpMatchArray, python: string) => Omit<Diagnosis, "kind" | "text">;
+  /** Set when there may be an automatic fix */
+  name?: RuleName;
+  explain: (m: RegExpMatchArray, python: string) => Omit<Diagnosis, "kind" | "text" | "rule" | "subject">;
 }
 
 /** Packages whose import name differs from the name pip needs */
@@ -62,6 +71,7 @@ const RULES: Rule[] = [
   {
     pattern: /error: externally-managed-environment/,
     kind: "guide",
+    name: "managed-python",
     explain: () => ({
       title: "Ubuntu 24.04 blocks this install command",
       cause: "The command installs into the system's own Python. Newer Ubuntu versions refuse that, to protect the system.",
@@ -71,6 +81,7 @@ const RULES: Rule[] = [
   {
     pattern: /The 'sklearn' PyPI package is deprecated/,
     kind: "guide",
+    name: "sklearn-name",
     explain: () => ({
       title: "The package name sklearn no longer installs",
       cause: "The sklearn name on PyPI was retired and now stops with an error.",
@@ -80,6 +91,7 @@ const RULES: Rule[] = [
   {
     pattern: /No module named '(distutils|imp|asyncore|asynchat)(?:\.\w+)*'/,
     kind: "guide",
+    name: "removed-module",
     explain: (m, python) => ({
       title: `Python ${python} no longer includes ${m[1]}`,
       cause: `The project uses ${m[1]}, which was removed from Python in version 3.12.`,
@@ -89,6 +101,7 @@ const RULES: Rule[] = [
   {
     pattern: /No module named '?(setuptools|pkg_resources)\b/,
     kind: "guide",
+    name: "setuptools",
     explain: (m, python) => ({
       title: "The guide needs setuptools but never installs it",
       cause: `New environments on Python ${python} come without a usable ${m[1]}.`,
@@ -98,6 +111,7 @@ const RULES: Rule[] = [
   {
     pattern: /No matching distribution found for ([^\s(]+)|Could not find a version that satisfies the requirement ([^\s(]+)/,
     kind: "guide",
+    name: "no-version",
     explain: (m, python) => ({
       title: `${m[1] ?? m[2]} is not available for Python ${python}`,
       cause: "pip found no release of this package that fits this Python version.",
@@ -107,6 +121,7 @@ const RULES: Rule[] = [
   {
     pattern: /module 'numpy' has no attribute '(\w+)'|`np\.(\w+)` was removed/,
     kind: "guide",
+    name: "numpy-removed",
     explain: (m) => ({
       title: "The code does not work with the current NumPy",
       cause: `It uses np.${m[1] ?? m[2]}, which newer NumPy versions removed. The guide does not limit the version.`,
@@ -116,6 +131,7 @@ const RULES: Rule[] = [
   {
     pattern: /setting an array element with a sequence\. The requested array has an inhomogeneous shape/,
     kind: "guide",
+    name: "numpy-ragged",
     explain: () => ({
       title: "The code does not work with the current NumPy",
       cause: "It builds an array from rows of different lengths, which NumPy 1.24 and newer refuse. The guide does not limit the version.",
@@ -125,6 +141,7 @@ const RULES: Rule[] = [
   {
     pattern: /(?:AttributeError: module '([\w.]+)' has no attribute|ImportError: cannot import name '[\w.]+' from (?:partially initialized module )?'([\w.]+)')/,
     kind: "guide",
+    name: "package-mismatch",
     explain: (m) => ({
       title: `The code does not match the installed ${(m[1] ?? m[2]).split(".")[0]}`,
       cause: "The code uses something that this version of the package does not have.",
@@ -134,6 +151,7 @@ const RULES: Rule[] = [
   {
     pattern: /(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
     kind: "guide",
+    name: "missing-module",
     explain: (m) => ({
       title: `The guide never installs ${PIP_NAMES[m[1]] ?? m[1]}`,
       cause: `The code imports ${m[1]}, but no step before this one installs it.`,
@@ -143,6 +161,7 @@ const RULES: Rule[] = [
   {
     pattern: /fatal error: ([\w./-]+): No such file or directory|(?:Failed building wheel|Failed to build) (?:for )?'?([\w-]+)/,
     kind: "guide",
+    name: "missing-header",
     explain: (m) => ({
       title: m[1] ? `A system library is missing (${m[1]})` : `${m[2]} could not be built`,
       cause: "pip found no ready-made package for this machine, so it tried to compile one and failed.",
@@ -152,6 +171,7 @@ const RULES: Rule[] = [
   {
     pattern: /can't open file '([^']+)'|(?:cd|bash|cat|source): ([^:]+): No such file or directory|FileNotFoundError:.*?'([^']+)'/,
     kind: "guide",
+    name: "missing-file",
     explain: (m) => ({
       title: `${(m[1] ?? m[2] ?? m[3]).split("/").pop()} does not exist`,
       cause: "The command uses a file or folder that is not there at this point in the guide.",
@@ -161,6 +181,7 @@ const RULES: Rule[] = [
   {
     pattern: /([\w.-]+): command not found/,
     kind: "guide",
+    name: "missing-program",
     explain: (m) => ({
       title: `The guide never installs ${m[1]}`,
       cause: `The command uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
@@ -188,24 +209,16 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
   for (const rule of RULES) {
     // The last match is closest to the failure.
     const text = output.findLast((l) => rule.pattern.test(l));
-    if (text !== undefined) return { kind: rule.kind, ...rule.explain(text.match(rule.pattern)!, python), text: text.trim() };
+    if (text === undefined) continue;
+    const match = text.match(rule.pattern)!;
+    return { kind: rule.kind, rule: rule.name ?? "other", subject: match.slice(1).find(Boolean), ...rule.explain(match, python), text: text.trim() };
   }
   return {
     kind: "unknown",
+    rule: "other",
     title: "This step stopped with an error",
     cause: "The cause is not one the checker knows yet. The log shows the full error.",
     fix: "Read the log, then correct the guide or the project.",
     text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
   };
-}
-
-/** Adds a diagnosis to the findings, joining machines that hit the same problem. */
-export function addFinding(findings: Finding[], d: Diagnosis, machine: string, step: string): void {
-  const same = findings.find((f) => f.title === d.title && f.evidence.step === step);
-  if (same) {
-    same.machines.push(machine);
-    return;
-  }
-  const { text, ...rest } = d;
-  findings.push({ ...rest, machines: [machine], evidence: { machine, step, text } });
 }

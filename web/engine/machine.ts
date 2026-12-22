@@ -78,7 +78,7 @@ export class Container {
    * Runs one command as a user would type it. The folder and exported variables carry over to
    * the next command, so `cd` and activating an environment work as they do in a terminal.
    */
-  exec(command: string, limitSeconds: number, onLine: (text: string) => void): Promise<Outcome> {
+  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string): Promise<Outcome> {
     const script = [
       `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > /tmp/.shell-state; exit $code' EXIT`,
       "[ -f /tmp/.shell-state ] && . /tmp/.shell-state",
@@ -86,9 +86,11 @@ export class Container {
     ].join("\n");
     return new Promise((resolve, reject) => {
       const started = Date.now();
-      const child = spawn("docker", ["exec", this.name, "timeout", "-k", "5", String(limitSeconds), "bash", "-c", `exec 2>&1\n${script}`], {
-        stdio: ["ignore", "pipe", "pipe"],
+      const child = spawn("docker", ["exec", ...(input === undefined ? [] : ["-i"]), this.name, "timeout", "-k", "5", String(limitSeconds), "bash", "-c", `exec 2>&1\n${script}`], {
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdin.on("error", () => {});
+      child.stdin.end(input);
       // Processes started with sudo can outlive `timeout`, so the whole machine goes instead.
       const last = setTimeout(() => void this.remove(), (limitSeconds + 20) * 1000);
       let rest = "";

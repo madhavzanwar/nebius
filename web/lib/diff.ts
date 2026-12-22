@@ -60,17 +60,44 @@ function markChangedWords(lines: DiffLine[]): DiffLine[] {
   return result;
 }
 
-/** A patch that `git apply` accepts, with the whole file as one hunk. */
+/** Groups the changes with a few unchanged lines around each, as `git diff` does. */
+export function toHunks(lines: DiffLine[], context = 3): DiffLine[][] {
+  const keep = lines.map((_, i) => lines.slice(Math.max(0, i - context), i + context + 1).some((l) => l.kind !== "same"));
+  const hunks: DiffLine[][] = [];
+  lines.forEach((line, i) => {
+    if (!keep[i]) return;
+    if (!keep[i - 1]) hunks.push([]);
+    hunks[hunks.length - 1].push(line);
+  });
+  return hunks;
+}
+
+/** A patch that `git apply` accepts. */
 export function toPatch(path: string, before: string, after: string): string {
   const sign = { same: " ", removed: "-", added: "+" };
-  // A trailing newline produces a final empty "line" that is not part of the file.
-  const count = (text: string) => text.replace(/\n$/, "").split("\n").length;
-  const body = diffLines(before.replace(/\n$/, ""), after.replace(/\n$/, "")).map((l) => sign[l.kind] + l.text);
-  return [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    `@@ -1,${count(before)} +1,${count(after)} @@`,
-    ...body,
-    "",
-  ].join("\n");
+  const body: string[] = [`--- a/${path}`, `+++ b/${path}`];
+  // A trailing newline produces a final empty "line" that is not part of the file. Without one,
+  // the last line must say so, and it then differs from the same line with a newline.
+  const mark = "\u0000";
+  const prepare = (text: string) => (text.endsWith("\n") ? text.slice(0, -1) : text + mark);
+  const all = diffLines(prepare(before), prepare(after));
+  let oldAt = 1;
+  let newAt = 1;
+  const position = new Map(all.map((l) => {
+    const at: [number, number] = [oldAt, newAt];
+    if (l.kind !== "added") oldAt++;
+    if (l.kind !== "removed") newAt++;
+    return [l, at];
+  }));
+  for (const hunk of toHunks(all)) {
+    const oldCount = hunk.filter((l) => l.kind !== "added").length;
+    const newCount = hunk.filter((l) => l.kind !== "removed").length;
+    const [oldStart, newStart] = position.get(hunk[0])!;
+    body.push(`@@ -${oldCount ? oldStart : oldStart - 1},${oldCount} +${newCount ? newStart : newStart - 1},${newCount} @@`);
+    for (const l of hunk) {
+      body.push(sign[l.kind] + l.text.replace(mark, ""));
+      if (l.text.endsWith(mark)) body.push("\\ No newline at end of file");
+    }
+  }
+  return `${body.join("\n")}\n`;
 }

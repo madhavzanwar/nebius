@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { ArrowRight, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { type CellRef, countStatus, defaultCell, machineName, passCount, type RunEvent, type RunPlan, type RunState } from "@/lib/run";
+import { type CellRef, countStatus, defaultCell, machineName, passCount, planOf, type RunEvent, type RunPlan, type RunState } from "@/lib/run";
 import { useLive } from "@/lib/use-live";
 import { usePlayback } from "@/lib/use-playback";
 import { attemptName, resultTitle } from "./comparison";
@@ -17,10 +17,10 @@ const SPEED = 12;
 
 function progress(plan: RunPlan, state: RunState): string {
   const total = plan.machines.length;
-  const attempt = state.attempts.length - 1;
+  const attempt = state.phase === "finished" ? state.best! : state.attempts.length - 1;
   if (state.phase === "waiting" || attempt < 0) return "Preparing machines…";
   const passed = passCount(plan, state.attempts[attempt]);
-  if (state.phase === "fixing") return `The original guide works on ${passed} of ${total} machines. Fixing it…`;
+  if (state.phase === "fixing") return `The ${attempt === 0 ? "original" : "fixed"} guide works on ${passed} of ${total} machines. Fixing it…`;
   if (state.phase === "finished") return resultTitle(plan, state.attempts[attempt], attempt === 0 ? "original" : "fixed");
   return `Testing the ${attempt === 0 ? "original" : "fixed"} guide on ${total} fresh machines…`;
 }
@@ -67,11 +67,12 @@ function RunView({
     window.history.replaceState(null, "", window.location.pathname + query);
   };
 
-  const index = Math.min(pickedAttempt ?? Infinity, Math.max(0, state.attempts.length - 1));
+  const index = Math.min(pickedAttempt ?? state.best ?? Infinity, Math.max(0, state.attempts.length - 1));
+  const shown = planOf(plan, state, index);
   const attempt = state.attempts[index];
   const finished = state.phase === "finished";
   const message = progress(plan, state);
-  const cell = attempt && (pickedCell ?? defaultCell(plan, attempt));
+  const cell = attempt && (pickedCell && shown.steps.some((s) => s.id === pickedCell.step) ? pickedCell : defaultCell(shown, attempt));
 
   return (
     <main id="content" className="page grid gap-6 py-8">
@@ -130,7 +131,7 @@ function RunView({
                       i === index ? "bg-raised text-ink" : "text-muted enabled:hover:text-ink disabled:text-faint",
                     )}
                   >
-                    {attemptName(i)}
+                    {attemptName(i, state.attempts.length)}
                     <span className="font-mono text-code font-normal text-muted tabular-nums">
                       {started ? `${passCount(plan, started)}/${plan.machines.length}` : "–"}
                     </span>
@@ -143,9 +144,9 @@ function RunView({
           </div>
 
           <Matrix
-            plan={plan}
+            plan={shown}
             attempt={attempt}
-            caption={`${attemptName(index)}: status of each step on each machine`}
+            caption={`${attemptName(index, state.attempts.length)}: status of each step on each machine`}
             now={clock}
             selected={cell}
             onSelect={(ref) => pick(index, ref)}
@@ -153,7 +154,7 @@ function RunView({
 
           <LogViewer
             key={`${index} ${cell.machine} ${cell.step}`}
-            title={plan.steps.find((s) => s.id === cell.step)!.name}
+            title={shown.steps.find((s) => s.id === cell.step)!.name}
             machine={machineName(plan.machines.find((m) => m.id === cell.machine)!)}
             cell={attempt[cell.machine][cell.step]}
           />

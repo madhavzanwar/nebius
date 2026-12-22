@@ -1,0 +1,234 @@
+import type { LogLine } from "@/lib/run";
+import type { Diagnosis } from "./diagnose";
+import type { GuideStep } from "./guide";
+
+/** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
+export type Files = Record<string, string>;
+
+export interface Project {
+  guidePath: string;
+  files: Files;
+  /** Every path in the repository */
+  tree: string[];
+}
+
+export interface Problem {
+  diagnosis: Diagnosis;
+  step: GuideStep;
+  /** The command that failed */
+  command: string;
+  log: LogLine[];
+}
+
+export interface Fix {
+  description: string;
+  files: Files;
+}
+
+export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|pyproject\.toml)$/;
+
+/** Import name to pip name, for packages that may be installed without asking anyone. */
+const KNOWN_PACKAGES: Record<string, string> = {
+  cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
+  ...Object.fromEntries(
+    ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
+      "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
+      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub").split(" ").map((n) => [n, n]),
+  ),
+};
+const SYSTEM_PACKAGES: Record<string, string> = {
+  ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
+};
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The line of the guide that holds exactly this command, with whatever stands before it. */
+function findCommand(guide: string, command: string): { index: number; prefix: string } | null {
+  const pattern = new RegExp(`^(\\s*(?:\\$\\s+)?)${escape(command).replace(/ +/g, "\\s+")}\\s*(?:#.*)?$`);
+  const index = guide.split("\n").findIndex((line) => pattern.test(line));
+  return index < 0 ? null : { index, prefix: guide.split("\n")[index].match(pattern)![1] };
+}
+
+function changeLines(guide: string, command: string, change: (prefix: string, line: string) => string[]): string | null {
+  const at = findCommand(guide, command);
+  if (!at) return null;
+  const lines = guide.split("\n");
+  lines.splice(at.index, 1, ...change(at.prefix, lines[at.index]));
+  return lines.join("\n");
+}
+
+/** Puts a new block in front of the block that holds this command or Python example. */
+function addBlockBefore(guide: string, command: string, sentence: string, added: string[]): string | null {
+  const lines = guide.split("\n");
+  const example = command.match(/<<'END_OF_EXAMPLE'\n([\s\S]*)\nEND_OF_EXAMPLE$/)?.[1];
+  let index = -1;
+  if (example !== undefined) {
+    const at = guide.indexOf(`\n${example}\n`);
+    if (at >= 0) index = guide.slice(0, at + 1).split("\n").length - 1;
+  } else index = findCommand(guide, command)?.index ?? -1;
+  if (index < 0) return null;
+  while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
+  if (index === 0 && !/^\s*(```|~~~)/.test(lines[0])) return null;
+  lines.splice(index, 0, sentence, "", "```bash", ...added, "```", "");
+  return lines.join("\n");
+}
+
+/** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
+function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
+  const guide = project.files[project.guidePath];
+  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c));
+  const last = installs.at(-1);
+  const pip = last?.match(/^(?:sudo\s+)?(?:python3?\s+-m\s+)?pip3?(?=\s)/)?.[0] ?? "pip";
+  const line = make(pip);
+  if (installs.includes(line)) return null;
+  const text =
+    problem.step.kind === "setup"
+      ? changeLines(guide, problem.command, (prefix, old) => [prefix + line, old])
+      : last
+        ? changeLines(guide, last, (prefix, old) => [old, prefix + line])
+        : null;
+  const result = text ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]);
+  return result ? { [project.guidePath]: result } : null;
+}
+
+/** Applies a change to every file where it makes a difference. */
+function changeFiles(files: Files, change: (text: string, path: string) => string): Files | null {
+  const changed = Object.entries(files).flatMap(([path, text]) => {
+    const next = change(text, path);
+    return next === text ? [] : [[path, next] as const];
+  });
+  return changed.length > 0 ? Object.fromEntries(changed) : null;
+}
+
+const isRequirements = (path: string) => /^requirements.*\.txt$/.test(path);
+const listed = (files: Files, name: string) =>
+  Object.keys(files).filter(isRequirements).find((path) => new RegExp(`^\\s*${escape(name)}\\s*(\\[|[=<>~!;#]|$)`, "im").test(files[path]));
+
+const compare = (a: string, b: string): number => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+
+/** Limits NumPy where the project asks for it without a limit of its own. */
+function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string): Fix | null {
+  const rule = `numpy<${limit}`;
+  const description = pythonBelow
+    ? `Limited NumPy to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such NumPy, so there the project's code has to change.`
+    : `Limited NumPy to versions before ${limit}.`;
+  const lists = changeFiles(project.files, (text, path) =>
+    isRequirements(path)
+      ? text.replace(/^numpy[ \t]*(?=\r?$)/gim, pythonBelow ? `${rule}; python_version < "${pythonBelow}"\nnumpy; python_version >= "${pythonBelow}"` : rule)
+      : text,
+  );
+  if (lists) return { description, files: lists };
+  if (Object.values(project.files).some((text) => text.includes(rule))) return null;
+  const quoted = pythonBelow ? `"${rule}; python_version < '${pythonBelow}'"` : `"${rule}"`;
+  const files = addInstall(project, problem, steps, (pip) => `${pip} install ${quoted}`);
+  return files && { description, files };
+}
+
+/**
+ * Proposes the smallest change to the guide or dependency lists for one problem, or null when
+ * fixed rules cannot tell what to change. Every proposal is tested again before anyone sees it.
+ */
+export function proposeFix(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  const { files, guidePath } = project;
+  const { rule, subject } = problem.diagnosis;
+  const guide = files[guidePath];
+  const inGuide = (text: string | null, description: string): Fix | null =>
+    text && text !== guide ? { description, files: { [guidePath]: text } } : null;
+
+  switch (rule) {
+    case "managed-python":
+      return inGuide(
+        changeLines(guide, problem.command, (prefix, line) => [
+          `${prefix}python3 -m venv .venv`,
+          `${prefix}source .venv/bin/activate`,
+          line.replace(/\bsudo\s+(-\S+\s+)*/, ""),
+        ]),
+        "Created a virtual environment first, and removed sudo from the install command.",
+      );
+
+    case "sklearn-name": {
+      const changed = changeFiles(files, (text, path) => {
+        if (isRequirements(path)) return text.replace(/^sklearn(?=\s*($|[=<>~!;#]))/gim, "scikit-learn");
+        if (path === guidePath) return text.replace(/^(.*\bpip3? install\b.*\s)sklearn(?=\s|$)/gm, "$1scikit-learn");
+        return text.replace(/(['"])sklearn(?=['"=<>~!])/g, "$1scikit-learn");
+      });
+      return changed && { description: `Replaced sklearn with scikit-learn in ${Object.keys(changed).join(" and ")}.`, files: changed };
+    }
+
+    case "setuptools": {
+      const legacy = problem.command.match(/^(?:sudo\s+)?python3?\s+setup\.py\s+(install|develop)\b.*$/);
+      if (legacy) {
+        const modern = legacy[1] === "develop" ? "pip install -e ." : "pip install .";
+        return inGuide(
+          changeLines(guide, problem.command, (prefix) => [prefix + modern]),
+          `Replaced ${problem.command} with ${modern}, which brings its own build tools.`,
+        );
+      }
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install "setuptools<81"`);
+      return added && { description: "Added a step that installs setuptools.", files: added };
+    }
+
+    case "removed-module": {
+      // setuptools carries its own copy of distutils. Nothing replaces the other removed modules.
+      const added = subject === "distutils" ? addInstall(project, problem, steps, (pip) => `${pip} install setuptools`) : null;
+      return added && { description: "Added a step that installs setuptools, which still provides distutils.", files: added };
+    }
+
+    case "missing-module": {
+      const module = subject!;
+      // A folder of the project itself is not something pip can install.
+      if (project.tree.some((p) => p === `${module}.py` || p.startsWith(`${module}/`))) return null;
+      const name = KNOWN_PACKAGES[module];
+      const list = listed(files, name ?? module);
+      const used = steps.flatMap((s) => s.commands).some((c) => list && c.includes(list));
+      if (list && !used) {
+        const added = addInstall(project, problem, steps, (pip) => `${pip} install -r ${list}`);
+        return added && { description: `Added the missing step pip install -r ${list}.`, files: added };
+      }
+      // Installing whatever PyPI has under an unknown name could install something harmful.
+      if (!name) return null;
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install ${name}`);
+      return added && { description: `Added the missing step pip install ${name}.`, files: added };
+    }
+
+    case "no-version": {
+      const pin = subject!.match(/^([\w.-]+)==([\d.]+)$/);
+      const offered = problem.log.findLast((l) => /from versions: /.test(l.text))?.text.match(/from versions: ([^)]*)/)?.[1];
+      if (!pin || !offered) return null;
+      const next = offered
+        .split(/,\s*/)
+        .map((v) => v.replace(/\+.*/, ""))
+        .filter((v) => /^\d+(\.\d+)*$/.test(v) && compare(v, pin[2]) > 0)
+        .sort(compare)[0];
+      if (!next) return null;
+      const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}==${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
+      return changed && { description: `Changed ${pin[1]} from ${pin[2]} to ${next}, the closest newer version this Python can install.`, files: changed };
+    }
+
+    case "numpy-removed":
+      return /^(float|int|bool|object|str|complex|long|unicode)$/.test(subject ?? "")
+        ? limitNumpy(project, problem, steps, "1.24", "3.12")
+        : limitNumpy(project, problem, steps, "2");
+    case "numpy-ragged":
+      return limitNumpy(project, problem, steps, "1.24", "3.12");
+
+    case "missing-program":
+    case "missing-header": {
+      if (subject === "python" && !steps.some((s) => s.commands.some((c) => /\bactivate\b/.test(c))))
+        return inGuide(
+          changeLines(guide, problem.command, (_, line) => [line.replace(/\bpython(?=\s)/, "python3")]),
+          "Changed python to python3, the name Ubuntu uses.",
+        );
+      const system = SYSTEM_PACKAGES[subject!];
+      const name = system ?? (rule === "missing-program" ? KNOWN_PACKAGES[subject!] : undefined);
+      if (!name) return null;
+      const added = addInstall(project, problem, steps, (pip) => (system ? `sudo apt-get install -y ${name}` : `${pip} install ${name}`));
+      return added && { description: `Added the missing step that installs ${name}.`, files: added };
+    }
+  }
+  return null;
+}
