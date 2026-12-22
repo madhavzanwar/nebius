@@ -55,6 +55,8 @@ const ENV = {
   TERM: "dumb",
 };
 
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+
 export type Outcome = "passed" | "failed" | "timeout";
 
 /**
@@ -78,6 +80,10 @@ export class Downloads {
 /** One throwaway container. The project's code runs in here and gets no keys and no host files. */
 export class Container {
   private constructor(private readonly name: string) {}
+
+  /** The folder and variables that the next command starts with. Set it to an earlier value to go back. */
+  state = 0;
+  private lastState = 0;
 
   static async start(machine: TestMachine, downloads: Downloads): Promise<Container> {
     const name = `${LABEL}-${randomUUID().slice(0, 12)}`;
@@ -109,10 +115,15 @@ export class Container {
    * Runs one command as a user would type it. The folder and exported variables carry over to
    * the next command, so `cd` and activating an environment work as they do in a terminal.
    */
-  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string): Promise<Outcome> {
+  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string, watcher?: string): Promise<Outcome> {
+    const from = `/tmp/.shell-state-${this.state}`;
+    this.state = ++this.lastState;
+    const to = `/tmp/.shell-state-${this.state}`;
     const script = [
-      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > /tmp/.shell-state; exit $code' EXIT`,
-      "[ -f /tmp/.shell-state ] && . /tmp/.shell-state",
+      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > ${to}; ${watcher ? "kill $watcher 2>/dev/null; " : ""}exit $code' EXIT`,
+      // The copy stays in use when the command is killed before it can write its own.
+      `[ -f ${from} ] && cp ${from} ${to} && . ${from}`,
+      ...(watcher ? [`{ ${watcher}; } >/dev/null 2>&1 & watcher=$!; disown`] : []),
       command,
     ].join("\n");
     return new Promise((resolve, reject) => {
@@ -146,6 +157,23 @@ export class Container {
         if (code === 137 && Date.now() - started < limitSeconds * 1000) onLine("Killed");
       });
     });
+  }
+
+  /** The full path of a file as the next command would find it */
+  async fullPath(file: string): Promise<string> {
+    let full = "";
+    await this.exec(`realpath -m -- ${quote(file)}`, 30, (line) => (full = line));
+    return full;
+  }
+
+  /** Runs a command and stops it once `file` is there and no longer grows. The answer is then "ready". */
+  async execUntil(file: string, command: string, limitSeconds: number, onLine: (text: string) => void): Promise<Outcome | "ready"> {
+    const size = `$(du -sb -- ${quote(file)} | cut -f1)`;
+    // The parent of the shell is `timeout`, which passes the signal on to everything the command started.
+    const watcher = `rm -f /tmp/.file-ready; until [ -s ${quote(file)} ] && old=${size} && sleep 5 && [ "$old" = "${size}" ]; do sleep 1; done; touch /tmp/.file-ready; kill $PPID`;
+    const outcome = await this.exec(command, limitSeconds, onLine, undefined, watcher);
+    if (outcome === "passed") return outcome;
+    return (await this.exec("[ -e /tmp/.file-ready ]", 30, () => {})) === "passed" ? "ready" : outcome;
   }
 
   /** Pictures that appeared in the home folder since `mark` was called. */

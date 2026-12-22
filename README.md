@@ -21,7 +21,7 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working | 180 |
+| `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working. If a later step needs a file that was not made yet, the command runs once more, for up to five times as long | 180 |
 | `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested" | 1800 |
 | `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
 | `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
