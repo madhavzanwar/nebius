@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, isErrorLine } from "./diagnose";
-import { afterCut } from "./engine";
+import { afterCut, fixRound } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
@@ -288,6 +288,25 @@ describe("reporting problems over several attempts", () => {
     f.applied(0, seen("A", "m1"), "Did A.");
     f.add(1, seen("D", "m2"));
     expect(f.report(0).map((x) => x.title)).toEqual(["A"]);
+  });
+
+  it("credits one change for every problem of the same command, without asking the model", async () => {
+    const guide = block("python setup.py install");
+    const project: Project = { guidePath: "README.md", files: { "README.md": guide }, tree: [] };
+    const steps = read(guide);
+    const step = steps.at(-1)!;
+    const problem = (text: string, machine: string) => {
+      const log = [{ level: "error" as const, text }];
+      return { diagnosis: diagnose(log, "3.12"), step, command: step.commands[0], log, machine };
+    };
+    const problems = [problem("error: Couldn't find a setup script in /tmp/easy_install-1/scipy-2.0.0rc1.tar.gz", "m1"), problem("ModuleNotFoundError: No module named 'setuptools'", "m2")];
+    const f = new Findings();
+    problems.forEach((p) => f.add(0, p));
+    const ask = vi.fn(async () => null);
+    const next = await fixRound(project, problems, steps, f, 0, ask);
+    expect(next.files["README.md"]).toContain("pip install .");
+    expect(ask).not.toHaveBeenCalled();
+    expect(f.report(1).map((x) => x.outcome)).toEqual(["fixed", "fixed"]);
   });
 
   it("says where a problem remains when a fix helped only some machines", () => {
