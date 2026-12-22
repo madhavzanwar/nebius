@@ -143,6 +143,8 @@ describe("explaining a failure", () => {
     ["bash: line 3: ffmpeg: command not found", "guide", "The guide never installs ffmpeg"],
     ["ModuleNotFoundError: No module named 'annoy.annoylib'", "unknown", "annoy has no part called annoylib"],
     ["src/args.cc:474:3: error: 'uint64_t' was not declared in this scope", "unknown", "The C++ code does not build with this compiler"],
+    ["ModuleNotFoundError: No module named 'torchvision.transforms.functional_tensor'", "guide", "The code does not match the installed torchvision"],
+    ["RuntimeError: Numpy is not available", "guide", "An installed package does not work with NumPy 2"],
     ["RuntimeError: shapes do not match", "unknown", "This step stopped with an error"],
   ])("%s", (line, kind, title) => {
     expect(why("Some output", line)).toMatchObject({ kind, title, text: line });
@@ -153,6 +155,11 @@ describe("explaining a failure", () => {
       "HTTPSConnectionPool(host='download.pytorch.org', port=443): Max retries exceeded",
       "ERROR: No matching distribution found for torch",
     ).title).toBe("Could not reach download.pytorch.org");
+  });
+
+  it("quotes the real error of a failed build, not pip's summary", () => {
+    expect(why("ValueError: no compiler", "error: metadata-generation-failed").text).toBe("ValueError: no compiler");
+    expect(why("error: metadata-generation-failed").text).toBe("error: metadata-generation-failed");
   });
 
   it("marks only real error lines", () => {
@@ -317,6 +324,20 @@ describe("fixing a guide", () => {
   it("moves system packages from Python 2 to Python 3", () => {
     const fixed = fix(block("apt-get install -y python-setuptools python-pip"), "apt-get", "E: Unable to locate package python-pip")!;
     expect(fixed.commands.at(-1)).toBe("apt-get install -y python3-setuptools python3-pip");
+  });
+
+  it("upgrades pip in front of the package that an old pip cannot build", () => {
+    const error = "pkg_resources.ContextualVersionConflict: (b 13.11 (/tmp/b.egg), Requirement.parse('b==13.1.*'), {'a'})\nerror: metadata-generation-failed";
+    expect(fix(block("pip install numpy\npip install tiny_sr"), "tiny_sr", error)!.commands.slice(-3)).toEqual(["pip install numpy", "pip install --upgrade pip", "pip install tiny_sr"]);
+  });
+
+  it("limits a package that dropped a part the code needs, only on the Pythons that have the older version", () => {
+    const error = "ModuleNotFoundError: No module named 'torchvision.transforms.functional_tensor'";
+    const guide = `${block("pip install -r requirements.txt")}\n${block("python a.py")}`;
+    expect(fix(guide, "a.py", error, { "requirements.txt": "torch\ntorchvision\n" })!.after["requirements.txt"]).toBe(
+      'torch\ntorchvision<0.17; python_version < "3.12"\ntorchvision; python_version >= "3.12"\n',
+    );
+    expect(fix(guide, "a.py", "RuntimeError: Numpy is not available")!.commands).toContain('pip install "numpy<2"');
   });
 
   it("leaves an unknown error alone", () => {

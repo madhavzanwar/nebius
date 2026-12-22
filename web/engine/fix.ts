@@ -1,5 +1,5 @@
 import type { LogLine } from "@/lib/run";
-import type { Diagnosis } from "./diagnose";
+import { type Diagnosis, REMOVED_PARTS } from "./diagnose";
 import type { GuideStep } from "./guide";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -165,15 +165,16 @@ function loosenPin(files: Files, name: string, version: string, python: string):
   );
 }
 
-/** Limits NumPy where the project asks for it without a limit of its own. */
-function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string): Fix | null {
-  const rule = `numpy<${limit}`;
+/** Limits a package where the project asks for it without a limit of its own. */
+function limitPackage(project: Project, problem: Problem, steps: GuideStep[], name: string, limit: string, pythonBelow?: string): Fix | null {
+  const title = name === "numpy" ? "NumPy" : name;
+  const rule = `${name}<${limit}`;
   const description = pythonBelow
-    ? `Limited NumPy to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such NumPy, so there the project's code has to change.`
-    : `Limited NumPy to versions before ${limit}.`;
+    ? `Limited ${title} to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such ${title}, so there the project's code has to change.`
+    : `Limited ${title} to versions before ${limit}.`;
   const lists = changeFiles(project.files, (text, path) =>
     isRequirements(path)
-      ? text.replace(/^numpy[ \t]*(?=\r?$)/gim, pythonBelow ? `${rule}; python_version < "${pythonBelow}"\nnumpy; python_version >= "${pythonBelow}"` : rule)
+      ? text.replace(new RegExp(`^${escape(name)}[ \\t]*(?=\\r?$)`, "gim"), pythonBelow ? `${rule}; python_version < "${pythonBelow}"\n${name}; python_version >= "${pythonBelow}"` : rule)
       : text,
   );
   if (lists) return { description, files: lists };
@@ -182,6 +183,8 @@ function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limi
   const files = addInstall(project, problem, steps, (pip) => `${pip} install ${quoted}`);
   return files && { description, files };
 }
+const limitNumpy = (project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string) =>
+  limitPackage(project, problem, steps, "numpy", limit, pythonBelow);
 
 /**
  * Proposes the smallest change to the guide or dependency lists for one problem, or null when
@@ -219,6 +222,19 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
       const flag = /\bsudo\b/.test(problem.command) ? "sudo" : /--user\b/.test(problem.command) ? "--user" : null;
       return inGuide(text, `Created a virtual environment first${flag ? `, and removed ${flag} from the install command` : ""}.`);
     }
+
+    case "old-pip": {
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install --upgrade pip`);
+      return added && { description: "Upgraded pip first. A newer pip installs what a package needs for its build by itself.", files: added };
+    }
+
+    case "removed-part": {
+      const { name, limit, pythonBelow } = REMOVED_PARTS[subject!];
+      return limitPackage(project, problem, steps, name, limit, pythonBelow);
+    }
+
+    case "numpy-abi":
+      return limitNumpy(project, problem, steps, "2");
 
     case "apt-package": {
       // Python 2 packages are gone. The ones for Python 3 have the same names with a 3.
