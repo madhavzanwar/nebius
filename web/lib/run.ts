@@ -54,11 +54,20 @@ export interface FileChange {
   after: string;
 }
 
+/** One picture of the guide next to what really came out of the run */
+export interface PictureCheck {
+  path: string;
+  shows: string;
+  result: "matches" | "differs";
+  reason: string;
+}
+
 export interface RunReport {
   guidePath: string;
   /** What to change, the guide first. Empty when no tested change made more machines work. */
   changes: FileChange[];
   findings: Finding[];
+  pictures?: PictureCheck[];
 }
 
 /** `t` is seconds since the run began. `attempt` is 0 for the original guide, then one more per fix. */

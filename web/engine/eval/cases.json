@@ -1,0 +1,3086 @@
+[
+ {
+  "id": "minbpe-regex",
+  "repo": "karpathy/minbpe",
+  "commit": "1acefe89412b20245db5a22d2a02001e547dc602",
+  "python": "3.10",
+  "command": "python - <<'END_OF_EXAMPLE'\nfrom minbpe import BasicTokenizer\ntokenizer = BasicTokenizer()\ntext = \"aaabdaaabac\"\ntokenizer.train(text, 256 + 3) # 256 are the byte tokens, then do 3 merges\nprint(tokenizer.encode(text))\n# [258, 100, 258, 97, 99]\nprint(tokenizer.decode([258, 100, 258, 97, 99]))\n# aaabdaaabac\ntokenizer.save(\"toy\")\n# writes two files: toy.model (for loading) and toy.vocab (for viewing)\nEND_OF_EXAMPLE",
+  "after": [],
+  "expect": {
+   "cause": [
+    "regex"
+   ],
+   "change": {
+    "README.md": "pip3? install .*(-r requirements\\.txt|\\bregex\\b)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python - <<'END_OF_EXAMPLE'\nfrom minbpe import BasicTokenizer\ntokenizer = BasicTokenizer()\ntext = \"aaabdaaabac\"\ntokenizer.train(text, 256 + 3) # 256 are the byte tokens, then do 3 merges\nprint(tokenizer.encode(text))\n# [258, 100, 258, 97, 99]\nprint(tokenizer.decode([258, 100, 258, 97, 99]))\n# aaabdaaabac\ntokenizer.save(\"toy\")\n# writes two files: toy.model (for loading) and toy.vocab (for viewing)\n"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<stdin>\", line 1, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/minbpe/minbpe/__init__.py\", line 3, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from .regex import RegexTokenizer"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/minbpe/minbpe/regex.py\", line 12, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import regex as re"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'regex'"
+   }
+  ]
+ },
+ {
+  "id": "mingpt-numpy",
+  "repo": "karpathy/minGPT",
+  "commit": "37baab71b9abea1b76ab957409a1cc2fbfba8a26",
+  "python": "3.10",
+  "command": "python - <<'END_OF_EXAMPLE'\nfrom mingpt.model import GPT\nmodel_config = GPT.get_default_config()\nmodel_config.model_type = 'gpt2'\nmodel_config.vocab_size = 50257 # openai's model vocabulary\nmodel_config.block_size = 1024  # openai's model block_size (i.e. input context length)\nmodel = GPT(model_config)\nEND_OF_EXAMPLE",
+  "after": [],
+  "expect": {
+   "cause": [
+    "numpy"
+   ],
+   "change": {
+    "README.md": "pip3? install .*\\bnumpy\\b"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python - <<'END_OF_EXAMPLE'\nfrom mingpt.model import GPT\nmodel_config = GPT.get_default_config()\nmodel_config.model_type = 'gpt2'\nmodel_config.vocab_size = 50257 # openai's model vocabulary\nmodel_config.block_size = 1024  # openai's model block_size (i.e. input context length)\nmodel = GPT(model_config)\nEND_OF_EXAMPLE"
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)"
+   },
+   {
+    "level": "output",
+    "text": "  cpu = _conversion_method_template(device=torch.device(\"cpu\"))"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<stdin>\", line 1, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/minGPT/mingpt/model.py\", line 17, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from mingpt.utils import CfgNode as CN"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/minGPT/mingpt/utils.py\", line 8, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import numpy as np"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'numpy'"
+   }
+  ]
+ },
+ {
+  "id": "ml-from-scratch-sklearn",
+  "repo": "eriklindernoren/ML-From-Scratch",
+  "commit": "a2806c6732eee8d27762edd6d864e0c179d8e9e8",
+  "python": "3.10",
+  "command": "python setup.py install",
+  "after": [],
+  "expect": {
+   "cause": [
+    "scikit-learn"
+   ],
+   "change": {
+    "requirements.txt": "^scikit-learn"
+   }
+  },
+  "log": [
+   {
+    "level": "output",
+    "text": "copying mlfromscratch/utils/__init__.py -> build/lib/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch/utils/data_operation.py -> build/lib/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch/utils/data_manipulation.py -> build/lib/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/layers.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/loss_functions.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/optimizers.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/neural_network.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/deep_learning/activation_functions.py -> build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/fp_growth.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/genetic_algorithm.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/apriori.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/principal_component_analysis.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/autoencoder.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/dcgan.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/dbscan.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/k_means.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/gaussian_mixture_model.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/generative_adversarial_network.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/restricted_boltzmann_machine.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/unsupervised_learning/partitioning_around_medoids.py -> build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch/reinforcement_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/reinforcement_learning/deep_q_network.py -> build/bdist.linux-x86_64/egg/mlfromscratch/reinforcement_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/reinforcement_learning/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch/reinforcement_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/neuroevolution.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/naive_bayes.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/adaboost.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/linear_discriminant_analysis.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/xgboost.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/gradient_boosting.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/random_forest.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/regression.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/decision_tree.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/logistic_regression.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/multi_class_lda.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/multilayer_perceptron.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/k_nearest_neighbors.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/perceptron.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/bayesian_regression.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/particle_swarm_optimization.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/supervised_learning/support_vector_machine.py -> build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/utils/kernels.py -> build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/utils/misc.py -> build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/utils/__init__.py -> build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/utils/data_operation.py -> build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/mlfromscratch/utils/data_manipulation.py -> build/bdist.linux-x86_64/egg/mlfromscratch/utils"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/layers.py to layers.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/loss_functions.py to loss_functions.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/optimizers.py to optimizers.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/neural_network.py to neural_network.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/deep_learning/activation_functions.py to activation_functions.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/fp_growth.py to fp_growth.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/genetic_algorithm.py to genetic_algorithm.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/apriori.py to apriori.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/principal_component_analysis.py to principal_component_analysis.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/autoencoder.py to autoencoder.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/dcgan.py to dcgan.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/dbscan.py to dbscan.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/k_means.py to k_means.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/gaussian_mixture_model.py to gaussian_mixture_model.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/generative_adversarial_network.py to generative_adversarial_network.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/restricted_boltzmann_machine.py to restricted_boltzmann_machine.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/unsupervised_learning/partitioning_around_medoids.py to partitioning_around_medoids.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/reinforcement_learning/deep_q_network.py to deep_q_network.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/reinforcement_learning/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/neuroevolution.py to neuroevolution.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/naive_bayes.py to naive_bayes.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/adaboost.py to adaboost.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/linear_discriminant_analysis.py to linear_discriminant_analysis.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/xgboost.py to xgboost.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/gradient_boosting.py to gradient_boosting.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/random_forest.py to random_forest.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/regression.py to regression.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/decision_tree.py to decision_tree.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/logistic_regression.py to logistic_regression.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/multi_class_lda.py to multi_class_lda.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/multilayer_perceptron.py to multilayer_perceptron.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/k_nearest_neighbors.py to k_nearest_neighbors.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/perceptron.py to perceptron.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/bayesian_regression.py to bayesian_regression.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/particle_swarm_optimization.py to particle_swarm_optimization.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/supervised_learning/support_vector_machine.py to support_vector_machine.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/utils/kernels.py to kernels.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/utils/misc.py to misc.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/utils/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/utils/data_operation.py to data_operation.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/mlfromscratch/utils/data_manipulation.py to data_manipulation.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch.egg-info/PKG-INFO -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch.egg-info/SOURCES.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch.egg-info/dependency_links.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch.egg-info/requires.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying mlfromscratch.egg-info/top_level.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "zip_safe flag not set; analyzing archive contents..."
+   },
+   {
+    "level": "output",
+    "text": "creating dist"
+   },
+   {
+    "level": "output",
+    "text": "creating 'dist/mlfromscratch-0.0.4-py3.10.egg' and adding 'build/bdist.linux-x86_64/egg' to it"
+   },
+   {
+    "level": "output",
+    "text": "removing 'build/bdist.linux-x86_64/egg' (and everything under it)"
+   },
+   {
+    "level": "output",
+    "text": "Processing mlfromscratch-0.0.4-py3.10.egg"
+   },
+   {
+    "level": "output",
+    "text": "Copying mlfromscratch-0.0.4-py3.10.egg to /home/dev/venv/lib/python3.10/site-packages"
+   },
+   {
+    "level": "output",
+    "text": "Adding mlfromscratch 0.0.4 to easy-install.pth file"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Installed /home/dev/venv/lib/python3.10/site-packages/mlfromscratch-0.0.4-py3.10.egg"
+   },
+   {
+    "level": "output",
+    "text": "Processing dependencies for mlfromscratch==0.0.4"
+   },
+   {
+    "level": "output",
+    "text": "Searching for terminaltables"
+   },
+   {
+    "level": "output",
+    "text": "Reading https://pypi.org/simple/terminaltables/"
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/pkg_resources/__init__.py:116: PkgResourcesDeprecationWarning:  is an invalid version and will not be supported in a future release"
+   },
+   {
+    "level": "output",
+    "text": "  warnings.warn("
+   },
+   {
+    "level": "output",
+    "text": "Downloading https://files.pythonhosted.org/packages/c4/fb/ea621e0a19733e01fe4005d46087d383693c0f4a8f824b47d8d4122c87e0/terminaltables-3.1.10-py2.py3-none-any.whl#sha256=e4fdc4179c9e4aab5f674d80f09d76fa436b96fdc698a8505e0a36bf0804a874"
+   },
+   {
+    "level": "output",
+    "text": "Best match: terminaltables 3.1.10"
+   },
+   {
+    "level": "output",
+    "text": "Processing terminaltables-3.1.10-py2.py3-none-any.whl"
+   },
+   {
+    "level": "output",
+    "text": "Installing terminaltables-3.1.10-py2.py3-none-any.whl to /home/dev/venv/lib/python3.10/site-packages"
+   },
+   {
+    "level": "output",
+    "text": "Adding terminaltables 3.1.10 to easy-install.pth file"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Installed /home/dev/venv/lib/python3.10/site-packages/terminaltables-3.1.10-py3.10.egg"
+   },
+   {
+    "level": "output",
+    "text": "Searching for sklearn"
+   },
+   {
+    "level": "output",
+    "text": "Reading https://pypi.org/simple/sklearn/"
+   },
+   {
+    "level": "output",
+    "text": "Downloading https://files.pythonhosted.org/packages/46/1c/395a83ee7b2d2ad7a05b453872053d41449564477c81dc356f720b16eac4/sklearn-0.0.post12.tar.gz#sha256=54cff9e20839b7b202321178228af4d9388bedf78425d9299fd9ee170d68802e"
+   },
+   {
+    "level": "output",
+    "text": "Best match: sklearn 0.0.post12"
+   },
+   {
+    "level": "output",
+    "text": "Processing sklearn-0.0.post12.tar.gz"
+   },
+   {
+    "level": "output",
+    "text": "Writing /tmp/easy_install-fe3uhxqa/sklearn-0.0.post12/setup.cfg"
+   },
+   {
+    "level": "output",
+    "text": "Running sklearn-0.0.post12/setup.py -q bdist_egg --dist-dir /tmp/easy_install-fe3uhxqa/sklearn-0.0.post12/egg-dist-tmp-ku6jhtob"
+   },
+   {
+    "level": "error",
+    "text": "error: Setup script exited with The 'sklearn' PyPI package is deprecated, use 'scikit-learn'"
+   },
+   {
+    "level": "output",
+    "text": "rather than 'sklearn' for pip commands. "
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Here is how to fix this error in the main use cases:"
+   },
+   {
+    "level": "output",
+    "text": "- use 'pip install scikit-learn' rather than 'pip install sklearn'"
+   },
+   {
+    "level": "output",
+    "text": "- replace 'sklearn' by 'scikit-learn' in your pip requirements files"
+   },
+   {
+    "level": "output",
+    "text": "  (requirements.txt, setup.py, setup.cfg, Pipfile, etc ...)"
+   },
+   {
+    "level": "output",
+    "text": "- if the 'sklearn' package is used by one of your dependencies,"
+   },
+   {
+    "level": "output",
+    "text": "  it would be great if you take some time to track which package uses"
+   },
+   {
+    "level": "output",
+    "text": "  'sklearn' instead of 'scikit-learn' and report it to their issue tracker"
+   },
+   {
+    "level": "output",
+    "text": "- as a last resort, set the environment variable"
+   },
+   {
+    "level": "output",
+    "text": "  SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True to avoid this error"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "More information is available at"
+   },
+   {
+    "level": "output",
+    "text": "https://github.com/scikit-learn/sklearn-pypi-package"
+   }
+  ]
+ },
+ {
+  "id": "ml-from-scratch-setuptools",
+  "repo": "eriklindernoren/ML-From-Scratch",
+  "commit": "a2806c6732eee8d27762edd6d864e0c179d8e9e8",
+  "python": "3.12",
+  "command": "python setup.py install",
+  "after": [],
+  "expect": {
+   "cause": [
+    "setuptools"
+   ],
+   "change": {
+    "README.md": "pip3? install .*(\\.(\\s|$)|setuptools)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python setup.py install"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/ML-From-Scratch/setup.py\", line 1, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from setuptools import setup, find_packages"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'setuptools'"
+   }
+  ]
+ },
+ {
+  "id": "ml-from-scratch-numpy",
+  "repo": "eriklindernoren/ML-From-Scratch",
+  "commit": "a2806c6732eee8d27762edd6d864e0c179d8e9e8",
+  "python": "3.10",
+  "command": "python mlfromscratch/examples/polynomial_regression.py",
+  "after": [
+   "ml-from-scratch-sklearn",
+   "ml-from-scratch-setuptools"
+  ],
+  "expect": {
+   "cause": [
+    "numpy"
+   ],
+   "change": {
+    "requirements.txt|README.md": "numpy.*(<=?\\s*(1\\.2[0-4]|2)\\b|==\\s*1\\.(1\\d|2[0-3])\\b)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python mlfromscratch/examples/polynomial_regression.py"
+   },
+   {
+    "level": "output",
+    "text": "Finding regularization constant using cross validation:"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/ML-From-Scratch/mlfromscratch/examples/polynomial_regression.py\", line 81, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    main()"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/ML-From-Scratch/mlfromscratch/examples/polynomial_regression.py\", line 32, in main"
+   },
+   {
+    "level": "output",
+    "text": "    cross_validation_sets = k_fold_cross_validation_sets("
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.10/site-packages/mlfromscratch/utils/data_manipulation.py\", line 145, in k_fold_cross_validation_sets"
+   },
+   {
+    "level": "output",
+    "text": "    return np.array(sets)"
+   },
+   {
+    "level": "error",
+    "text": "ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions. The detected shape was (10, 4) + inhomogeneous part."
+   }
+  ]
+ },
+ {
+  "id": "pytorch-gan-venv",
+  "repo": "eriklindernoren/PyTorch-GAN",
+  "commit": "36d3c77e5ff20ebe0aeefd322326a134a279b93e",
+  "python": "3.12",
+  "command": "sudo pip3 install -r requirements.txt",
+  "after": [],
+  "expect": {
+   "cause": [
+    "virtual env|venv"
+   ],
+   "change": {
+    "README.md": "(-m venv|virtualenv)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "sudo pip3 install -r requirements.txt"
+   },
+   {
+    "level": "error",
+    "text": "error: externally-managed-environment"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "\u00d7 This environment is externally managed"
+   },
+   {
+    "level": "output",
+    "text": "\u2570\u2500> To install Python packages system-wide, try apt install"
+   },
+   {
+    "level": "output",
+    "text": "    python3-xyz, where xyz is the package you are trying to"
+   },
+   {
+    "level": "output",
+    "text": "    install."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    If you wish to install a non-Debian-packaged Python package,"
+   },
+   {
+    "level": "output",
+    "text": "    create a virtual environment using python3 -m venv path/to/venv."
+   },
+   {
+    "level": "output",
+    "text": "    Then use path/to/venv/bin/python and path/to/venv/bin/pip. Make"
+   },
+   {
+    "level": "output",
+    "text": "    sure you have python3-full installed."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    If you wish to install a non-Debian packaged Python application,"
+   },
+   {
+    "level": "output",
+    "text": "    it may be easiest to use pipx install xyz, which will manage a"
+   },
+   {
+    "level": "output",
+    "text": "    virtual environment for you. Make sure you have pipx installed."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    See /usr/share/doc/python3.12/README.venv for more information."
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "note: If you believe this is a mistake, please contact your Python installation or OS distribution provider. You can override this, at the risk of breaking your Python installation or OS, by passing --break-system-packages."
+   },
+   {
+    "level": "output",
+    "text": "hint: See PEP 668 for the detailed specification."
+   }
+  ]
+ },
+ {
+  "id": "annoy-venv",
+  "repo": "spotify/annoy",
+  "commit": "379f744667aba6b40ba3db8a07678df173a88f74",
+  "python": "3.12",
+  "command": "pip install --user annoy",
+  "after": [],
+  "expect": {
+   "cause": [
+    "virtual env|venv"
+   ],
+   "change": {
+    "README.rst": "(-m venv|virtualenv)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "pip install --user annoy"
+   },
+   {
+    "level": "error",
+    "text": "error: externally-managed-environment"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "\u00d7 This environment is externally managed"
+   },
+   {
+    "level": "output",
+    "text": "\u2570\u2500> To install Python packages system-wide, try apt install"
+   },
+   {
+    "level": "output",
+    "text": "    python3-xyz, where xyz is the package you are trying to"
+   },
+   {
+    "level": "output",
+    "text": "    install."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    If you wish to install a non-Debian-packaged Python package,"
+   },
+   {
+    "level": "output",
+    "text": "    create a virtual environment using python3 -m venv path/to/venv."
+   },
+   {
+    "level": "output",
+    "text": "    Then use path/to/venv/bin/python and path/to/venv/bin/pip. Make"
+   },
+   {
+    "level": "output",
+    "text": "    sure you have python3-full installed."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    If you wish to install a non-Debian packaged Python application,"
+   },
+   {
+    "level": "output",
+    "text": "    it may be easiest to use pipx install xyz, which will manage a"
+   },
+   {
+    "level": "output",
+    "text": "    virtual environment for you. Make sure you have pipx installed."
+   },
+   {
+    "level": "output",
+    "text": "    "
+   },
+   {
+    "level": "output",
+    "text": "    See /usr/share/doc/python3.12/README.venv for more information."
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "note: If you believe this is a mistake, please contact your Python installation or OS distribution provider. You can override this, at the risk of breaking your Python installation or OS, by passing --break-system-packages."
+   },
+   {
+    "level": "output",
+    "text": "hint: See PEP 668 for the detailed specification."
+   }
+  ]
+ },
+ {
+  "id": "hnswlib-python2",
+  "repo": "nmslib/hnswlib",
+  "commit": "ca426729609b3221563047ceb269cc1213e0d376",
+  "python": "3.12",
+  "command": "apt-get install -y python-setuptools python-pip",
+  "after": [],
+  "expect": {
+   "cause": [
+    "python-pip|python-setuptools|python ?2"
+   ],
+   "change": {
+    "README.md": "python3-pip"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "apt-get install -y python-setuptools python-pip"
+   },
+   {
+    "level": "output",
+    "text": "Reading package lists..."
+   },
+   {
+    "level": "output",
+    "text": "Building dependency tree..."
+   },
+   {
+    "level": "output",
+    "text": "Reading state information..."
+   },
+   {
+    "level": "output",
+    "text": "Package python-setuptools is not available, but is referred to by another package."
+   },
+   {
+    "level": "output",
+    "text": "This may mean that the package is missing, has been obsoleted, or"
+   },
+   {
+    "level": "output",
+    "text": "is only available from another source"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Package python-pip is not available, but is referred to by another package."
+   },
+   {
+    "level": "output",
+    "text": "This may mean that the package is missing, has been obsoleted, or"
+   },
+   {
+    "level": "output",
+    "text": "is only available from another source"
+   },
+   {
+    "level": "output",
+    "text": "However the following packages replace it:"
+   },
+   {
+    "level": "output",
+    "text": "  python3-pip"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "error",
+    "text": "E: Package 'python-setuptools' has no installation candidate"
+   },
+   {
+    "level": "error",
+    "text": "E: Package 'python-pip' has no installation candidate"
+   }
+  ]
+ },
+ {
+  "id": "numpy-ml-virtualenv",
+  "repo": "ddbourgin/numpy-ml",
+  "commit": "b0359af5285fbf9699d64fd5ec059493228af03e",
+  "python": "3.10",
+  "command": "virtualenv npml",
+  "after": [],
+  "expect": {
+   "cause": [
+    "virtualenv"
+   ],
+   "change": {
+    "README.md": "(python3? -m venv|install .*virtualenv)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "virtualenv npml"
+   },
+   {
+    "level": "error",
+    "text": "bash: line 4: virtualenv: command not found"
+   }
+  ]
+ },
+ {
+  "id": "numpy-ml-numba",
+  "repo": "ddbourgin/numpy-ml",
+  "commit": "b0359af5285fbf9699d64fd5ec059493228af03e",
+  "python": "3.12",
+  "command": "pip3 install -r requirements-dev.txt",
+  "after": [
+   "numpy-ml-virtualenv",
+   "numpy-ml-sklearn"
+  ],
+  "expect": {
+   "cause": [
+    "numba"
+   ],
+   "change": {
+    "requirements-dev.txt": "^numba(?!==0\\.45\\.0\\s*$)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "pip3 install -r requirements-dev.txt"
+   },
+   {
+    "level": "output",
+    "text": "Collecting numpy (from -r requirements-dev.txt (line 1))"
+   },
+   {
+    "level": "output",
+    "text": "  Using cached numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (6.6 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting scipy (from -r requirements-dev.txt (line 2))"
+   },
+   {
+    "level": "output",
+    "text": "  Using cached scipy-1.18.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (62 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting scikit-learn (from -r requirements-dev.txt (line 3))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading scikit_learn-1.10.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (9.3 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting torch (from -r requirements-dev.txt (line 4))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading torch-2.16.0-cp312-cp312-manylinux_2_28_x86_64.whl.metadata (29 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting networkx (from -r requirements-dev.txt (line 5))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading networkx-3.7-py3-none-any.whl.metadata (6.7 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting matplotlib (from -r requirements-dev.txt (line 6))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading matplotlib-3.11.2-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (80 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting seaborn (from -r requirements-dev.txt (line 7))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading seaborn-0.13.2-py3-none-any.whl.metadata (5.4 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting tensorflow (from -r requirements-dev.txt (line 8))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading tensorflow-2.22.1-cp312-cp312-manylinux_2_27_x86_64.whl.metadata (4.5 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting gym (from -r requirements-dev.txt (line 9))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading gym-0.26.2.tar.gz (721 kB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "Collecting keras (from -r requirements-dev.txt (line 10))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading keras-3.16.0-py3-none-any.whl.metadata (6.7 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting huffman (from -r requirements-dev.txt (line 11))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading huffman-0.1.2-py2.py3-none-any.whl.metadata (1.4 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting librosa==0.7.2 (from -r requirements-dev.txt (line 12))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading librosa-0.7.2.tar.gz (1.6 MB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "Collecting llvmlite==0.32.1 (from -r requirements-dev.txt (line 13))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading llvmlite-0.32.1.tar.gz (104 kB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "Collecting numba==0.45.0 (from -r requirements-dev.txt (line 14))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading numba-0.45.0.tar.gz (1.8 MB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Installing backend dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing backend dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'error'"
+   },
+   {
+    "level": "error",
+    "text": "  error: subprocess-exited-with-error"
+   },
+   {
+    "level": "output",
+    "text": "  "
+   },
+   {
+    "level": "output",
+    "text": "  \u00d7 Preparing metadata (pyproject.toml) did not run successfully."
+   },
+   {
+    "level": "output",
+    "text": "  \u2502 exit code: 1"
+   },
+   {
+    "level": "output",
+    "text": "  \u2570\u2500> [19 lines of output]"
+   },
+   {
+    "level": "output",
+    "text": "      Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/home/dev/numpy-ml/npml/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py\", line 353, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "          main()"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/home/dev/numpy-ml/npml/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py\", line 335, in main"
+   },
+   {
+    "level": "output",
+    "text": "          json_out['return_val'] = hook(**hook_input['kwargs'])"
+   },
+   {
+    "level": "output",
+    "text": "                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/home/dev/numpy-ml/npml/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py\", line 149, in prepare_metadata_for_build_wheel"
+   },
+   {
+    "level": "output",
+    "text": "          return hook(metadata_directory, config_settings)"
+   },
+   {
+    "level": "output",
+    "text": "                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/tmp/pip-build-env-qy5dz0m2/overlay/lib/python3.12/site-packages/setuptools/build_meta.py\", line 380, in prepare_metadata_for_build_wheel"
+   },
+   {
+    "level": "output",
+    "text": "          self.run_setup()"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/tmp/pip-build-env-qy5dz0m2/overlay/lib/python3.12/site-packages/setuptools/build_meta.py\", line 520, in run_setup"
+   },
+   {
+    "level": "output",
+    "text": "          super().run_setup(setup_script=setup_script)"
+   },
+   {
+    "level": "output",
+    "text": "        File \"/tmp/pip-build-env-qy5dz0m2/overlay/lib/python3.12/site-packages/setuptools/build_meta.py\", line 317, in run_setup"
+   },
+   {
+    "level": "output",
+    "text": "          exec(code, locals())  # noqa: S102 # exec is intentional here"
+   },
+   {
+    "level": "output",
+    "text": "          ^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "        File \"<string>\", line 361, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "        File \"<string>\", line 96, in get_ext_modules"
+   },
+   {
+    "level": "output",
+    "text": "      ModuleNotFoundError: No module named 'numpy.distutils'"
+   },
+   {
+    "level": "output",
+    "text": "      [end of output]"
+   },
+   {
+    "level": "output",
+    "text": "  "
+   },
+   {
+    "level": "output",
+    "text": "  note: This error originates from a subprocess, and is likely not a problem with pip."
+   },
+   {
+    "level": "error",
+    "text": "error: metadata-generation-failed"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "\u00d7 Encountered error while generating package metadata."
+   },
+   {
+    "level": "output",
+    "text": "\u2570\u2500> See above for output."
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "note: This is an issue with the package mentioned above, not pip."
+   },
+   {
+    "level": "output",
+    "text": "hint: See above for details."
+   }
+  ]
+ },
+ {
+  "id": "numpy-ml-sklearn",
+  "repo": "ddbourgin/numpy-ml",
+  "commit": "b0359af5285fbf9699d64fd5ec059493228af03e",
+  "python": "3.12",
+  "command": "pip3 install -r requirements-dev.txt",
+  "after": [
+   "numpy-ml-virtualenv"
+  ],
+  "expect": {
+   "cause": [
+    "scikit-learn"
+   ],
+   "change": {
+    "requirements-dev.txt": "^scikit-learn"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "pip3 install -r requirements-dev.txt"
+   },
+   {
+    "level": "output",
+    "text": "Collecting numpy (from -r requirements-dev.txt (line 1))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (6.6 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting scipy (from -r requirements-dev.txt (line 2))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading scipy-1.18.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (62 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting sklearn (from -r requirements-dev.txt (line 3))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading sklearn-0.0.post12.tar.gz (2.6 kB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'error'"
+   },
+   {
+    "level": "error",
+    "text": "  error: subprocess-exited-with-error"
+   },
+   {
+    "level": "output",
+    "text": "  "
+   },
+   {
+    "level": "output",
+    "text": "  \u00d7 Getting requirements to build wheel did not run successfully."
+   },
+   {
+    "level": "output",
+    "text": "  \u2502 exit code: 1"
+   },
+   {
+    "level": "output",
+    "text": "  \u2570\u2500> [15 lines of output]"
+   },
+   {
+    "level": "output",
+    "text": "      The 'sklearn' PyPI package is deprecated, use 'scikit-learn'"
+   },
+   {
+    "level": "output",
+    "text": "      rather than 'sklearn' for pip commands."
+   },
+   {
+    "level": "output",
+    "text": "      "
+   },
+   {
+    "level": "output",
+    "text": "      Here is how to fix this error in the main use cases:"
+   },
+   {
+    "level": "output",
+    "text": "      - use 'pip install scikit-learn' rather than 'pip install sklearn'"
+   },
+   {
+    "level": "output",
+    "text": "      - replace 'sklearn' by 'scikit-learn' in your pip requirements files"
+   },
+   {
+    "level": "output",
+    "text": "        (requirements.txt, setup.py, setup.cfg, Pipfile, etc ...)"
+   },
+   {
+    "level": "output",
+    "text": "      - if the 'sklearn' package is used by one of your dependencies,"
+   },
+   {
+    "level": "output",
+    "text": "        it would be great if you take some time to track which package uses"
+   },
+   {
+    "level": "output",
+    "text": "        'sklearn' instead of 'scikit-learn' and report it to their issue tracker"
+   },
+   {
+    "level": "output",
+    "text": "      - as a last resort, set the environment variable"
+   },
+   {
+    "level": "output",
+    "text": "        SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True to avoid this error"
+   },
+   {
+    "level": "output",
+    "text": "      "
+   },
+   {
+    "level": "output",
+    "text": "      More information is available at"
+   },
+   {
+    "level": "output",
+    "text": "      https://github.com/scikit-learn/sklearn-pypi-package"
+   },
+   {
+    "level": "output",
+    "text": "      [end of output]"
+   },
+   {
+    "level": "output",
+    "text": "  "
+   },
+   {
+    "level": "output",
+    "text": "  note: This error originates from a subprocess, and is likely not a problem with pip."
+   },
+   {
+    "level": "error",
+    "text": "error: subprocess-exited-with-error"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "\u00d7 Getting requirements to build wheel did not run successfully."
+   },
+   {
+    "level": "output",
+    "text": "\u2502 exit code: 1"
+   },
+   {
+    "level": "output",
+    "text": "\u2570\u2500> See above for output."
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "note: This error originates from a subprocess, and is likely not a problem with pip."
+   }
+  ]
+ },
+ {
+  "id": "picogpt-numpy",
+  "repo": "jaymody/picoGPT",
+  "commit": "817292baea75f194fb0bb8ba2aa5f947af4e45ee",
+  "python": "3.12",
+  "command": "pip install -r requirements.txt",
+  "after": [],
+  "expect": {
+   "cause": [
+    "numpy",
+    "3\\.12|python version|newer python"
+   ],
+   "change": {
+    "requirements.txt": "^numpy(?!==1\\.24\\.1\\s*(#.*)?$)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "pip install -r requirements.txt"
+   },
+   {
+    "level": "output",
+    "text": "Ignoring tensorflow-macos: markers 'sys_platform == \"darwin\" and platform_machine == \"arm64\"' don't match your environment"
+   },
+   {
+    "level": "output",
+    "text": "Collecting numpy==1.24.1 (from -r requirements.txt (line 1))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading numpy-1.24.1.tar.gz (10.9 MB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "error",
+    "text": "ERROR: Exception:"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/cli/base_command.py\", line 180, in exc_logging_wrapper"
+   },
+   {
+    "level": "output",
+    "text": "    status = run_func(*args)"
+   },
+   {
+    "level": "output",
+    "text": "             ^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/cli/req_command.py\", line 245, in wrapper"
+   },
+   {
+    "level": "output",
+    "text": "    return func(self, options, args)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/commands/install.py\", line 377, in run"
+   },
+   {
+    "level": "output",
+    "text": "    requirement_set = resolver.resolve("
+   },
+   {
+    "level": "output",
+    "text": "                      ^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/resolver.py\", line 95, in resolve"
+   },
+   {
+    "level": "output",
+    "text": "    result = self._result = resolver.resolve("
+   },
+   {
+    "level": "output",
+    "text": "                            ^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/resolvelib/resolvers.py\", line 546, in resolve"
+   },
+   {
+    "level": "output",
+    "text": "    state = resolution.resolve(requirements, max_rounds=max_rounds)"
+   },
+   {
+    "level": "output",
+    "text": "            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/resolvelib/resolvers.py\", line 397, in resolve"
+   },
+   {
+    "level": "output",
+    "text": "    self._add_to_criteria(self.state.criteria, r, parent=None)"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/resolvelib/resolvers.py\", line 173, in _add_to_criteria"
+   },
+   {
+    "level": "output",
+    "text": "    if not criterion.candidates:"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/resolvelib/structs.py\", line 156, in __bool__"
+   },
+   {
+    "level": "output",
+    "text": "    return bool(self._sequence)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/found_candidates.py\", line 155, in __bool__"
+   },
+   {
+    "level": "output",
+    "text": "    return any(self)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/found_candidates.py\", line 143, in <genexpr>"
+   },
+   {
+    "level": "output",
+    "text": "    return (c for c in iterator if id(c) not in self._incompatible_ids)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/found_candidates.py\", line 47, in _iter_built"
+   },
+   {
+    "level": "output",
+    "text": "    candidate = func()"
+   },
+   {
+    "level": "output",
+    "text": "                ^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/factory.py\", line 182, in _make_candidate_from_link"
+   },
+   {
+    "level": "output",
+    "text": "    base: Optional[BaseCandidate] = self._make_base_candidate_from_link("
+   },
+   {
+    "level": "output",
+    "text": "                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/factory.py\", line 228, in _make_base_candidate_from_link"
+   },
+   {
+    "level": "output",
+    "text": "    self._link_candidate_cache[link] = LinkCandidate("
+   },
+   {
+    "level": "output",
+    "text": "                                       ^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/candidates.py\", line 290, in __init__"
+   },
+   {
+    "level": "output",
+    "text": "    super().__init__("
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/candidates.py\", line 156, in __init__"
+   },
+   {
+    "level": "output",
+    "text": "    self.dist = self._prepare()"
+   },
+   {
+    "level": "output",
+    "text": "                ^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/candidates.py\", line 222, in _prepare"
+   },
+   {
+    "level": "output",
+    "text": "    dist = self._prepare_distribution()"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/resolution/resolvelib/candidates.py\", line 301, in _prepare_distribution"
+   },
+   {
+    "level": "output",
+    "text": "    return preparer.prepare_linked_requirement(self._ireq, parallel_builds=True)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/operations/prepare.py\", line 525, in prepare_linked_requirement"
+   },
+   {
+    "level": "output",
+    "text": "    return self._prepare_linked_requirement(req, parallel_builds)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/operations/prepare.py\", line 640, in _prepare_linked_requirement"
+   },
+   {
+    "level": "output",
+    "text": "    dist = _get_prepared_distribution("
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/operations/prepare.py\", line 71, in _get_prepared_distribution"
+   },
+   {
+    "level": "output",
+    "text": "    abstract_dist.prepare_distribution_metadata("
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/distributions/sdist.py\", line 54, in prepare_distribution_metadata"
+   },
+   {
+    "level": "output",
+    "text": "    self._install_build_reqs(finder)"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/distributions/sdist.py\", line 124, in _install_build_reqs"
+   },
+   {
+    "level": "output",
+    "text": "    build_reqs = self._get_build_requires_wheel()"
+   },
+   {
+    "level": "output",
+    "text": "                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/distributions/sdist.py\", line 101, in _get_build_requires_wheel"
+   },
+   {
+    "level": "output",
+    "text": "    return backend.get_requires_for_build_wheel()"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_internal/utils/misc.py\", line 745, in get_requires_for_build_wheel"
+   },
+   {
+    "level": "output",
+    "text": "    return super().get_requires_for_build_wheel(config_settings=cs)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_impl.py\", line 166, in get_requires_for_build_wheel"
+   },
+   {
+    "level": "output",
+    "text": "    return self._call_hook('get_requires_for_build_wheel', {"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_impl.py\", line 321, in _call_hook"
+   },
+   {
+    "level": "output",
+    "text": "    raise BackendUnavailable(data.get('traceback', ''))"
+   },
+   {
+    "level": "output",
+    "text": "pip._vendor.pyproject_hooks._impl.BackendUnavailable: Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/pip/_vendor/pyproject_hooks/_in_process/_in_process.py\", line 77, in _build_backend"
+   },
+   {
+    "level": "output",
+    "text": "    obj = import_module(mod_path)"
+   },
+   {
+    "level": "output",
+    "text": "          ^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/usr/lib/python3.12/importlib/__init__.py\", line 90, in import_module"
+   },
+   {
+    "level": "output",
+    "text": "    return _bootstrap._gcd_import(name[level:], package, level)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1387, in _gcd_import"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1360, in _find_and_load"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1310, in _find_and_load_unlocked"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 488, in _call_with_frames_removed"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1387, in _gcd_import"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1360, in _find_and_load"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 1331, in _find_and_load_unlocked"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 935, in _load_unlocked"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap_external>\", line 995, in exec_module"
+   },
+   {
+    "level": "output",
+    "text": "  File \"<frozen importlib._bootstrap>\", line 488, in _call_with_frames_removed"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/tmp/pip-build-env-erpzn_2i/overlay/lib/python3.12/site-packages/setuptools/__init__.py\", line 10, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import distutils.core"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'distutils'"
+   },
+   {
+    "level": "output",
+    "text": ""
+   }
+  ]
+ },
+ {
+  "id": "picogpt-tensorflow",
+  "repo": "jaymody/picoGPT",
+  "commit": "817292baea75f194fb0bb8ba2aa5f947af4e45ee",
+  "python": "3.12",
+  "command": "pip install -r requirements.txt",
+  "after": [
+   "picogpt-numpy"
+  ],
+  "expect": {
+   "cause": [
+    "tensorflow"
+   ],
+   "change": {
+    "requirements.txt": "^tensorflow(?!==2\\.11\\.0; sys_platform|-)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "pip install -r requirements.txt"
+   },
+   {
+    "level": "output",
+    "text": "Ignoring numpy: markers 'python_version < \"3.12\"' don't match your environment"
+   },
+   {
+    "level": "output",
+    "text": "Ignoring tensorflow-macos: markers 'sys_platform == \"darwin\" and platform_machine == \"arm64\"' don't match your environment"
+   },
+   {
+    "level": "output",
+    "text": "Collecting numpy>=1.24.1 (from -r requirements.txt (line 2))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading numpy-2.5.5-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (6.6 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting regex==2017.4.5 (from -r requirements.txt (line 3))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading regex-2017.04.05.tar.gz (601 kB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "Collecting requests==2.27.1 (from -r requirements.txt (line 4))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading requests-2.27.1-py2.py3-none-any.whl.metadata (5.0 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting tqdm==4.64.0 (from -r requirements.txt (line 5))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading tqdm-4.64.0-py2.py3-none-any.whl.metadata (57 kB)"
+   },
+   {
+    "level": "output",
+    "text": "Collecting fire==0.5.0 (from -r requirements.txt (line 6))"
+   },
+   {
+    "level": "output",
+    "text": "  Downloading fire-0.5.0.tar.gz (88 kB)"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: started"
+   },
+   {
+    "level": "output",
+    "text": "  Installing build dependencies: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: started"
+   },
+   {
+    "level": "output",
+    "text": "  Getting requirements to build wheel: finished with status 'done'"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): started"
+   },
+   {
+    "level": "output",
+    "text": "  Preparing metadata (pyproject.toml): finished with status 'done'"
+   },
+   {
+    "level": "error",
+    "text": "ERROR: Ignored the following versions that require a different python version: 1.21.2 Requires-Python >=3.7,<3.11; 1.21.3 Requires-Python >=3.7,<3.11; 1.21.4 Requires-Python >=3.7,<3.11; 1.21.5 Requires-Python >=3.7,<3.11; 1.21.6 Requires-Python >=3.7,<3.11"
+   },
+   {
+    "level": "error",
+    "text": "ERROR: Could not find a version that satisfies the requirement tensorflow==2.11.0 (from versions: 2.16.0rc0, 2.16.1, 2.16.2, 2.17.0rc0, 2.17.0rc1, 2.17.0, 2.17.1, 2.18.0rc0, 2.18.0rc1, 2.18.0rc2, 2.18.0, 2.18.1, 2.19.0rc0, 2.19.0, 2.19.1, 2.20.0rc0, 2.20.0, 2.21.0rc0, 2.21.0rc1, 2.21.0, 2.22.0rc0, 2.22.0rc1, 2.22.0, 2.22.1)"
+   },
+   {
+    "level": "error",
+    "text": "ERROR: No matching distribution found for tensorflow==2.11.0"
+   }
+  ]
+ },
+ {
+  "id": "picogpt-regex",
+  "repo": "jaymody/picoGPT",
+  "commit": "817292baea75f194fb0bb8ba2aa5f947af4e45ee",
+  "python": "3.12",
+  "command": "python gpt2.py \"Alan Turing theorized that computers would one day become\"",
+  "after": [
+   "picogpt-numpy",
+   "picogpt-tensorflow"
+  ],
+  "expect": {
+   "cause": [
+    "regex"
+   ],
+   "change": {
+    "requirements.txt": "^regex(?!==2017\\.4\\.5\\s*(#.*)?$)"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python gpt2.py \"Alan Turing theorized that computers would one day become\""
+   },
+   {
+    "level": "output",
+    "text": "2026-12-22 16:53:41.328061: I tensorflow/core/util/port.cc:113] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`."
+   },
+   {
+    "level": "output",
+    "text": "2026-12-22 16:53:41.328392: I external/local_tsl/tsl/cuda/cudart_stub.cc:32] Could not find cuda drivers on your machine, GPU will not be used."
+   },
+   {
+    "level": "output",
+    "text": "2026-12-22 16:53:41.331800: I external/local_tsl/tsl/cuda/cudart_stub.cc:32] Could not find cuda drivers on your machine, GPU will not be used."
+   },
+   {
+    "level": "output",
+    "text": "2026-12-22 16:53:41.370209: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations."
+   },
+   {
+    "level": "output",
+    "text": "To enable the following instructions: AVX2 AVX512F AVX512_VNNI AVX512_BF16 AVX512_FP16 AVX_VNNI AMX_TILE AMX_INT8 AMX_BF16 AMX_FP16 FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags."
+   },
+   {
+    "level": "output",
+    "text": "2026-12-22 16:53:42.133658: W tensorflow/compiler/tf2tensorrt/utils/py_utils.cc:38] TF-TRT Warning: Could not find TensorRT"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/picoGPT/gpt2.py\", line 121, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    fire.Fire(main)"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/fire/core.py\", line 141, in Fire"
+   },
+   {
+    "level": "output",
+    "text": "    component_trace = _Fire(component, args, parsed_flag_args, context, name)"
+   },
+   {
+    "level": "output",
+    "text": "                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/fire/core.py\", line 475, in _Fire"
+   },
+   {
+    "level": "output",
+    "text": "    component, remaining_args = _CallAndUpdateTrace("
+   },
+   {
+    "level": "output",
+    "text": "                                ^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/fire/core.py\", line 691, in _CallAndUpdateTrace"
+   },
+   {
+    "level": "output",
+    "text": "    component = fn(*varargs, **kwargs)"
+   },
+   {
+    "level": "output",
+    "text": "                ^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/picoGPT/gpt2.py\", line 98, in main"
+   },
+   {
+    "level": "output",
+    "text": "    from utils import load_encoder_hparams_and_params"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/picoGPT/utils.py\", line 10, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from encoder import get_encoder"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/picoGPT/encoder.py\", line 9, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import regex as re"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/regex.py\", line 394, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import _regex_core"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/_regex_core.py\", line 21, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import _regex"
+   },
+   {
+    "level": "error",
+    "text": "ImportError: /home/dev/venv/lib/python3.12/site-packages/_regex.cpython-312-x86_64-linux-gnu.so: undefined symbol: PyUnicode_FromUnicode"
+   }
+  ]
+ },
+ {
+  "id": "pygcn-easy-install",
+  "repo": "tkipf/pygcn",
+  "commit": "1600b5b748b3976413d1e307540ccc62605b4d6d",
+  "python": "3.10",
+  "command": "python setup.py install",
+  "after": [],
+  "expect": {
+   "cause": [
+    "setup\\.py|easy_install|pre-?release|release candidate|\\brc"
+   ],
+   "change": {
+    "README.md": "pip3? install"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python setup.py install"
+   },
+   {
+    "level": "output",
+    "text": "running install"
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/setuptools/command/install.py:34: SetuptoolsDeprecationWarning: setup.py install is deprecated. Use build and pip and other standards-based tools."
+   },
+   {
+    "level": "output",
+    "text": "  warnings.warn("
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/setuptools/command/easy_install.py:158: EasyInstallDeprecationWarning: easy_install command is deprecated. Use build and pip and other standards-based tools."
+   },
+   {
+    "level": "output",
+    "text": "  warnings.warn("
+   },
+   {
+    "level": "output",
+    "text": "running bdist_egg"
+   },
+   {
+    "level": "output",
+    "text": "running egg_info"
+   },
+   {
+    "level": "output",
+    "text": "creating pygcn.egg-info"
+   },
+   {
+    "level": "output",
+    "text": "writing pygcn.egg-info/PKG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "writing dependency_links to pygcn.egg-info/dependency_links.txt"
+   },
+   {
+    "level": "output",
+    "text": "writing requirements to pygcn.egg-info/requires.txt"
+   },
+   {
+    "level": "output",
+    "text": "writing top-level names to pygcn.egg-info/top_level.txt"
+   },
+   {
+    "level": "output",
+    "text": "writing manifest file 'pygcn.egg-info/SOURCES.txt'"
+   },
+   {
+    "level": "output",
+    "text": "reading manifest file 'pygcn.egg-info/SOURCES.txt'"
+   },
+   {
+    "level": "output",
+    "text": "adding license file 'LICENCE'"
+   },
+   {
+    "level": "output",
+    "text": "writing manifest file 'pygcn.egg-info/SOURCES.txt'"
+   },
+   {
+    "level": "output",
+    "text": "installing library code to build/bdist.linux-x86_64/egg"
+   },
+   {
+    "level": "output",
+    "text": "running install_lib"
+   },
+   {
+    "level": "output",
+    "text": "running build_py"
+   },
+   {
+    "level": "output",
+    "text": "creating build"
+   },
+   {
+    "level": "output",
+    "text": "creating build/lib"
+   },
+   {
+    "level": "output",
+    "text": "creating build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn/layers.py -> build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn/__init__.py -> build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn/models.py -> build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn/train.py -> build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn/utils.py -> build/lib/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/pygcn/layers.py -> build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/pygcn/__init__.py -> build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/pygcn/models.py -> build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/pygcn/train.py -> build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "copying build/lib/pygcn/utils.py -> build/bdist.linux-x86_64/egg/pygcn"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/pygcn/layers.py to layers.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/pygcn/__init__.py to __init__.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/pygcn/models.py to models.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/pygcn/train.py to train.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "byte-compiling build/bdist.linux-x86_64/egg/pygcn/utils.py to utils.cpython-310.pyc"
+   },
+   {
+    "level": "output",
+    "text": "creating build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn.egg-info/PKG-INFO -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn.egg-info/SOURCES.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn.egg-info/dependency_links.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn.egg-info/requires.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "copying pygcn.egg-info/top_level.txt -> build/bdist.linux-x86_64/egg/EGG-INFO"
+   },
+   {
+    "level": "output",
+    "text": "zip_safe flag not set; analyzing archive contents..."
+   },
+   {
+    "level": "output",
+    "text": "creating dist"
+   },
+   {
+    "level": "output",
+    "text": "creating 'dist/pygcn-0.1-py3.10.egg' and adding 'build/bdist.linux-x86_64/egg' to it"
+   },
+   {
+    "level": "output",
+    "text": "removing 'build/bdist.linux-x86_64/egg' (and everything under it)"
+   },
+   {
+    "level": "output",
+    "text": "Processing pygcn-0.1-py3.10.egg"
+   },
+   {
+    "level": "output",
+    "text": "Copying pygcn-0.1-py3.10.egg to /home/dev/venv/lib/python3.10/site-packages"
+   },
+   {
+    "level": "output",
+    "text": "Adding pygcn 0.1 to easy-install.pth file"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Installed /home/dev/venv/lib/python3.10/site-packages/pygcn-0.1-py3.10.egg"
+   },
+   {
+    "level": "output",
+    "text": "Processing dependencies for pygcn==0.1"
+   },
+   {
+    "level": "output",
+    "text": "Searching for torch"
+   },
+   {
+    "level": "output",
+    "text": "Reading https://pypi.org/simple/torch/"
+   },
+   {
+    "level": "output",
+    "text": "Downloading https://files.pythonhosted.org/packages/54/91/365b45c4c8a16c7c398354b341273d15cdbd01c9feeadac16a02ce070b27/torch-2.14.1-cp310-cp310-manylinux_2_28_x86_64.whl#sha256=1fee6b20869a90ccec05e35559a706338ac8aab40a9c4fb58f16667e93af36ae"
+   },
+   {
+    "level": "output",
+    "text": "Best match: torch 2.14.1"
+   },
+   {
+    "level": "output",
+    "text": "Processing torch-2.14.1-cp310-cp310-manylinux_2_28_x86_64.whl"
+   },
+   {
+    "level": "output",
+    "text": "Installing torch-2.14.1-cp310-cp310-manylinux_2_28_x86_64.whl to /home/dev/venv/lib/python3.10/site-packages"
+   },
+   {
+    "level": "output",
+    "text": "Adding torch 2.14.1 to easy-install.pth file"
+   },
+   {
+    "level": "output",
+    "text": "Installing torchrun script to /home/dev/venv/bin"
+   },
+   {
+    "level": "output",
+    "text": "Installing torchfrtrace script to /home/dev/venv/bin"
+   },
+   {
+    "level": "output",
+    "text": ""
+   },
+   {
+    "level": "output",
+    "text": "Installed /home/dev/venv/lib/python3.10/site-packages/torch-2.14.1-py3.10-linux-x86_64.egg"
+   },
+   {
+    "level": "output",
+    "text": "Searching for scipy"
+   },
+   {
+    "level": "output",
+    "text": "Reading https://pypi.org/simple/scipy/"
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/pkg_resources/__init__.py:116: PkgResourcesDeprecationWarning:  is an invalid version and will not be supported in a future release"
+   },
+   {
+    "level": "output",
+    "text": "  warnings.warn("
+   },
+   {
+    "level": "output",
+    "text": "Downloading https://files.pythonhosted.org/packages/1f/14/69164c77d43923fd0da1e868afdca13817e0974d3f9928dc46ec4055d49b/scipy-2.0.0rc1.tar.gz#sha256=d9f9349a37047c6d1d74656550c26e6b19142b87084342a0806578bf261e89df"
+   },
+   {
+    "level": "output",
+    "text": "Best match: scipy 2.0.0rc1"
+   },
+   {
+    "level": "output",
+    "text": "Processing scipy-2.0.0rc1.tar.gz"
+   },
+   {
+    "level": "error",
+    "text": "error: Couldn't find a setup script in /tmp/easy_install-tm_oi1pv/scipy-2.0.0rc1.tar.gz"
+   }
+  ]
+ },
+ {
+  "id": "pygcn-setuptools",
+  "repo": "tkipf/pygcn",
+  "commit": "1600b5b748b3976413d1e307540ccc62605b4d6d",
+  "python": "3.12",
+  "command": "python setup.py install",
+  "after": [],
+  "expect": {
+   "cause": [
+    "setuptools"
+   ],
+   "change": {
+    "README.md": "pip3? install"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python setup.py install"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/pygcn/setup.py\", line 1, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from setuptools import setup"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'setuptools'"
+   }
+  ]
+ },
+ {
+  "id": "pygcn-path",
+  "repo": "tkipf/pygcn",
+  "commit": "1600b5b748b3976413d1e307540ccc62605b4d6d",
+  "python": "3.10",
+  "command": "python train.py",
+  "after": [
+   "pygcn-easy-install"
+  ],
+  "expect": {
+   "cause": [
+    "pygcn/|folder|directory|path"
+   ],
+   "change": {
+    "README.md": "cd (\\./)?pygcn\\b"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python train.py"
+   },
+   {
+    "level": "output",
+    "text": "python: can't open file '/home/dev/pygcn/train.py': [Errno 2] No such file or directory"
+   }
+  ]
+ },
+ {
+  "id": "makemore-torch",
+  "repo": "karpathy/makemore",
+  "commit": "988aa59e4d8fefa526d06f3b453ad116258398d4",
+  "python": "3.10",
+  "command": "python makemore.py -i names.txt -o names",
+  "after": [],
+  "expect": {
+   "cause": [
+    "torch"
+   ],
+   "change": {
+    "README.md": "pip3? install .*\\btorch\\b"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python makemore.py -i names.txt -o names"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/makemore/makemore.py\", line 23, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import torch"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'torch'"
+   }
+  ]
+ },
+ {
+  "id": "makemore-tensorboard",
+  "repo": "karpathy/makemore",
+  "commit": "988aa59e4d8fefa526d06f3b453ad116258398d4",
+  "python": "3.10",
+  "command": "python makemore.py -i names.txt -o names",
+  "after": [
+   "makemore-torch"
+  ],
+  "expect": {
+   "cause": [
+    "tensorboard"
+   ],
+   "change": {
+    "README.md": "pip3? install .*\\btensorboard\\b"
+   }
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python makemore.py -i names.txt -o names"
+   },
+   {
+    "level": "output",
+    "text": "/home/dev/venv/lib/python3.10/site-packages/torch/_subclasses/functional_tensor.py:368: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:84.)"
+   },
+   {
+    "level": "output",
+    "text": "  cpu = _conversion_method_template(device=torch.device(\"cpu\"))"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/makemore/makemore.py\", line 28, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    from torch.utils.tensorboard import SummaryWriter"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.10/site-packages/torch/utils/tensorboard/__init__.py\", line 1, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    import tensorboard"
+   },
+   {
+    "level": "error",
+    "text": "ModuleNotFoundError: No module named 'tensorboard'"
+   }
+  ]
+ },
+ {
+  "id": "fasttext-cstdint",
+  "repo": "facebookresearch/fastText",
+  "commit": "1142dc4c4ecbc19cc16eee5cdd28472e689267e6",
+  "python": "3.12",
+  "command": "make",
+  "after": [],
+  "expect": {
+   "cause": [
+    "cstdint|stdint"
+   ],
+   "change": null
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "cd fastText-0.9.2"
+   },
+   {
+    "level": "command",
+    "text": "make"
+   },
+   {
+    "level": "output",
+    "text": "c++ -pthread -std=c++11 -march=native -O3 -funroll-loops -DNDEBUG -c src/args.cc"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc: In member function 'int64_t fasttext::Args::getAutotuneModelSize() const':"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:468:3: error: 'uint64_t' was not declared in this scope"
+   },
+   {
+    "level": "output",
+    "text": "  468 |   uint64_t multiplier = 1;"
+   },
+   {
+    "level": "output",
+    "text": "      |   ^~~~~~~~"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:17:1: note: 'uint64_t' is defined in header '<cstdint>'; did you forget to '#include <cstdint>'?"
+   },
+   {
+    "level": "output",
+    "text": "   16 | #include <unordered_map>"
+   },
+   {
+    "level": "output",
+    "text": "  +++ |+#include <cstdint>"
+   },
+   {
+    "level": "output",
+    "text": "   17 | "
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:471:5: error: 'multiplier' was not declared in this scope"
+   },
+   {
+    "level": "output",
+    "text": "  471 |     multiplier = units[lastCharacter];"
+   },
+   {
+    "level": "output",
+    "text": "      |     ^~~~~~~~~~"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:474:11: error: expected ';' before 'size'"
+   },
+   {
+    "level": "output",
+    "text": "  474 |   uint64_t size = 0;"
+   },
+   {
+    "level": "output",
+    "text": "      |           ^~~~~"
+   },
+   {
+    "level": "output",
+    "text": "      |           ;"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:478:5: error: 'size' was not declared in this scope"
+   },
+   {
+    "level": "output",
+    "text": "  478 |     size = std::stol(modelSize, &nonNumericCharacter);"
+   },
+   {
+    "level": "output",
+    "text": "      |     ^~~~"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:490:10: error: 'size' was not declared in this scope"
+   },
+   {
+    "level": "output",
+    "text": "  490 |   return size * multiplier;"
+   },
+   {
+    "level": "output",
+    "text": "      |          ^~~~"
+   },
+   {
+    "level": "output",
+    "text": "src/args.cc:490:17: error: 'multiplier' was not declared in this scope"
+   },
+   {
+    "level": "output",
+    "text": "  490 |   return size * multiplier;"
+   },
+   {
+    "level": "output",
+    "text": "      |                 ^~~~~~~~~~"
+   },
+   {
+    "level": "output",
+    "text": "make: *** [Makefile:30: args.o] Error 1"
+   }
+  ]
+ },
+ {
+  "id": "ml-from-scratch-code",
+  "repo": "eriklindernoren/ML-From-Scratch",
+  "commit": "a2806c6732eee8d27762edd6d864e0c179d8e9e8",
+  "python": "3.12",
+  "command": "python mlfromscratch/examples/polynomial_regression.py",
+  "after": [
+   "ml-from-scratch-sklearn",
+   "ml-from-scratch-setuptools",
+   "ml-from-scratch-numpy"
+  ],
+  "expect": {
+   "cause": [
+    "numpy"
+   ],
+   "change": null
+  },
+  "log": [
+   {
+    "level": "command",
+    "text": "python mlfromscratch/examples/polynomial_regression.py"
+   },
+   {
+    "level": "output",
+    "text": "Finding regularization constant using cross validation:"
+   },
+   {
+    "level": "error",
+    "text": "Traceback (most recent call last):"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/ML-From-Scratch/mlfromscratch/examples/polynomial_regression.py\", line 81, in <module>"
+   },
+   {
+    "level": "output",
+    "text": "    main()"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/ML-From-Scratch/mlfromscratch/examples/polynomial_regression.py\", line 32, in main"
+   },
+   {
+    "level": "output",
+    "text": "    cross_validation_sets = k_fold_cross_validation_sets("
+   },
+   {
+    "level": "output",
+    "text": "                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "output",
+    "text": "  File \"/home/dev/venv/lib/python3.12/site-packages/mlfromscratch/utils/data_manipulation.py\", line 145, in k_fold_cross_validation_sets"
+   },
+   {
+    "level": "output",
+    "text": "    return np.array(sets)"
+   },
+   {
+    "level": "output",
+    "text": "           ^^^^^^^^^^^^^^"
+   },
+   {
+    "level": "error",
+    "text": "ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions. The detected shape was (10, 4) + inhomogeneous part."
+   }
+  ]
+ }
+]

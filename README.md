@@ -2,7 +2,7 @@
 
 Paste a link to an AI project. Its setup guide is followed step by step on fresh CPU and GPU machines, broken steps are found, and the guide is fixed and tested again.
 
-**Status:** real projects are tested on two CPU machines. Failures are explained and fixed by fixed rules, and every fix is tested again on new machines. GPU machines and the Nebius model calls are not connected yet. The sample run is scripted.
+**Status:** real projects are tested on two CPU machines. Failures are explained and fixed by fixed rules first and by Nemotron after that, and every fix is tested again on new machines. The Nemotron calls are written but have only run against stand-in answers so far. GPU machines are not connected yet. The sample run is scripted.
 
 ## Run it
 
@@ -38,6 +38,24 @@ Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to s
 
 Only the README and dependency lists (`requirements*.txt`, `setup.py`, `setup.cfg`, `pyproject.toml`) can change, never the project's code. A missing package is added only if the project lists it or it is on a short list of well-known ones, because an unknown name on PyPI could be harmful.
 
+## What Nemotron does with pictures
+
+- **Commands in screenshots.** If a guide has no commands in its text, Nemotron types out the ones in its terminal screenshots, and the normal test follows.
+- **Expected results.** When every step worked, Nemotron compares the guide's pictures with the output and pictures of the run. A claim is shown only if it quotes the output or names a picture the run made. It never changes the test result.
+
+Only PNG, JPEG and WebP files inside the project's own repository are read, at most four.
+
+## The test set
+
+`web/engine/eval/cases.json` holds 21 failures from real test runs of 10 public projects, each with the log and the right answer.
+
+```bash
+cd web
+npm run eval
+```
+
+It scores two things for each failure: whether the explanation names the real cause, and whether the change is right. In two cases the project's own code must change, so the right answer is no edit. The fixed rules get 21 of 21, but they were written with these failures in view, so that number only shows that the scoring works. Nemotron gets no answers and no rules, so its number is the one that counts.
+
 ## Check a change
 
 ```bash
@@ -55,6 +73,8 @@ npm run build
 | `web/app` | The three screens: home, run, report |
 | `web/components` | Matrix, log viewer, guide diff and smaller parts |
 | `web/engine/nemotron.ts` | Asks Nemotron, and checks its answer |
+| `web/engine/pictures.ts` | Finds, reads and compares the pictures of a guide |
+| `web/engine/eval` | The test set and its scoring |
 | `web/engine/guide.ts` | Turns a README into steps |
 | `web/engine/machine.ts` | Starts fresh machines and runs commands in them |
 | `web/engine/diagnose.ts` | Explains why a step failed |

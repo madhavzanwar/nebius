@@ -5,11 +5,21 @@ import type { GuideStep } from "./guide";
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
 export type Files = Record<string, string>;
 
+export interface Picture {
+  path: string;
+  /** The line of the guide that shows it */
+  line: number;
+  mime: string;
+  base64: string;
+}
+
 export interface Project {
   guidePath: string;
   files: Files;
   /** Every path in the repository */
   tree: string[];
+  /** Pictures that the guide shows and the repository holds */
+  pictures?: Picture[];
 }
 
 export interface Problem {
@@ -33,7 +43,7 @@ const KNOWN_PACKAGES: Record<string, string> = {
   ...Object.fromEntries(
     ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
-      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub").split(" ").map((n) => [n, n]),
+      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv cython").split(" ").map((n) => [n, n]),
   ),
 };
 export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
@@ -66,7 +76,7 @@ function changeLines(guide: string, command: string, change: (prefix: string, li
 }
 
 /** A code block in the markup the guide is written in. */
-const codeBlock = (guide: string, commands: string[]): string[] =>
+export const codeBlock = (guide: string, commands: string[]): string[] =>
   /^\.\. [\w-]+::/m.test(guide)
     ? [".. code-block:: bash", "", ...commands.map((c) => `  ${c}`), ""]
     : ["```bash", ...commands, "```", ""];

@@ -5,7 +5,7 @@ import type { GuideStep } from "./guide";
 export type Reread = (guide: string) => GuideStep[] | null;
 
 const MODEL = process.env.NEBIUS_MODEL || "nvidia/Nemotron-3.5-Super-VL";
-const API = process.env.NEBIUS_API_URL || "https://api.tokenfactory.nebius.com/v1";
+const API = () => process.env.NEBIUS_API_URL || "https://api.tokenfactory.nebius.com/v1";
 const TIMEOUT = 90_000;
 const LOG_LINES = 150;
 const MAX_FILE = 30_000;
@@ -64,6 +64,30 @@ export const nemotronEnabled = () => Boolean(process.env.NEBIUS_API_KEY);
 const editable = (project: Project, path: string) =>
   Object.hasOwn(project.files, path) && (path === project.guidePath || /^requirements[\w.-]*\.txt$/.test(path));
 
+type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
+/** One question to the model. The answer always has the shape of the schema. */
+export async function askModel<T>(instructions: string, content: Part[], name: string, schema: object): Promise<T> {
+  const response = await fetch(`${API()}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.NEBIUS_API_KEY}` },
+    signal: AbortSignal.timeout(TIMEOUT),
+    body: JSON.stringify({
+      model: MODEL,
+      temperature: 0,
+      max_tokens: 8000,
+      messages: [
+        { role: "system", content: instructions },
+        { role: "user", content },
+      ],
+      response_format: { type: "json_schema", json_schema: { name, strict: true, schema } },
+    }),
+  });
+  if (!response.ok) throw new Error(`Token Factory answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+  return JSON.parse(body.choices?.[0]?.message?.content ?? "") as T;
+}
+
 /** Asks Nemotron about a problem that the fixed rules could not solve. Never throws: a run goes on without advice. */
 export async function askNemotron(project: Project, problem: Problem, steps: GuideStep[], python: string, reread: Reread): Promise<Advice | null> {
   if (!nemotronEnabled()) return null;
@@ -77,24 +101,7 @@ export async function askNemotron(project: Project, problem: Problem, steps: Gui
       `End of the log:\n${log.join("\n")}`,
       ...files.map(([path, content]) => `File ${path}:\n${content.slice(0, MAX_FILE)}`),
     ].join("\n\n");
-    const response = await fetch(`${API}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.NEBIUS_API_KEY}` },
-      signal: AbortSignal.timeout(TIMEOUT),
-      body: JSON.stringify({
-        model: MODEL,
-        temperature: 0,
-        max_tokens: 8000,
-        messages: [
-          { role: "system", content: INSTRUCTIONS },
-          { role: "user", content: question },
-        ],
-        response_format: { type: "json_schema", json_schema: { name: "advice", strict: true, schema: SCHEMA } },
-      }),
-    });
-    if (!response.ok) throw new Error(`Token Factory answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-    const answer = JSON.parse(body.choices?.[0]?.message?.content ?? "") as Answer;
+    const answer = await askModel<Answer>(INSTRUCTIONS, [{ type: "text", text: question }], "advice", SCHEMA);
     return checkAnswer(project, problem, steps, answer, reread);
   } catch (error) {
     console.error("Nemotron gave no usable answer", error);

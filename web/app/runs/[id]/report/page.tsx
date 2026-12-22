@@ -119,6 +119,36 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
         </ol>
       </section>
 
+      {report.pictures && report.pictures.length > 0 && (
+        <section aria-labelledby="pictures">
+          <h2 id="pictures" className="text-section font-semibold">
+            Compared with the guide&rsquo;s pictures
+          </h2>
+          <p className="mt-2 max-w-[80ch] text-muted">Nemotron looked at the pictures in the guide and at what the run gave. This does not change the test result.</p>
+          <ul className="mt-3 border-b border-line">
+            {report.pictures.map(({ path, shows, result, reason }) => (
+              <li key={path} className="grid gap-x-12 gap-y-2 border-t border-line py-6 lg:grid-cols-2">
+                <div>
+                  <p className={`text-caption ${result === "matches" ? "text-pass" : "text-fail"}`}>
+                    {result === "matches" ? "The run gave the same result" : "The run gave a different result"}
+                  </p>
+                  <h3 className="font-semibold">{shows}</h3>
+                  <p className="mt-1.5 max-w-[60ch] text-muted">{reason}</p>
+                </div>
+                <p>
+                  <a
+                    href={`https://github.com/${plan.repo}/blob/${plan.commit}/${path.split("/").map(encodeURIComponent).join("/")}`}
+                    className="inline-block py-1.5 break-all text-info underline-offset-4 hover:underline"
+                  >
+                    {path}
+                  </a>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {fixed && (
         <section aria-labelledby="changes" className="grid gap-3">
           <h2 id="changes" className="text-section font-semibold">

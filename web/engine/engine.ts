@@ -10,7 +10,8 @@ import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
 import { type GuideStep, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
-import { askNemotron } from "./nemotron";
+import { askNemotron, nemotronEnabled } from "./nemotron";
+import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
 import { type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
@@ -22,24 +23,41 @@ const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
 
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
-async function fetchProject(repo: string): Promise<Project & { commit: string }> {
+export async function fetchProject(repo: string, commit?: string): Promise<Project & { commit: string }> {
   const dir = await mkdtemp(path.join(tmpdir(), "guide-"));
   const git = async (...args: string[]) =>
     (await exec("git", args, { cwd: dir, timeout: 120_000, maxBuffer: 1 << 24, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })).stdout;
   try {
-    await git("clone", "--quiet", "--bare", "--depth", "1", `https://github.com/${repo}`, "repo.git").catch(() => {
+    const url = `https://github.com/${repo}`;
+    const download = async () => {
+      if (!commit) return git("clone", "--quiet", "--bare", "--depth", "1", url, "repo.git");
+      await git("init", "--quiet", "--bare", "repo.git");
+      await git("-C", "repo.git", "fetch", "--quiet", "--depth", "1", url, commit);
+      return git("-C", "repo.git", "update-ref", "--no-deref", "HEAD", commit);
+    };
+    await download().catch(() => {
       throw new EngineError(`Could not open github.com/${repo}. Check that the project exists and is public.`);
     });
     const show = (file: string) => git("-C", "repo.git", "show", `HEAD:${file}`);
     const tree = (await git("-C", "repo.git", "ls-tree", "-r", "--name-only", "HEAD")).split("\n").filter(Boolean);
     const guidePath = tree.find((f) => /^readme(\.(md|markdown|rst|txt))?$/i.test(f));
     if (!guidePath) throw new EngineError("This project has no README, so there is no guide to test.");
+    const guide = await show(guidePath);
+    const pictures = await Promise.all(
+      findPictures(guide, tree, repo).map(async ({ path: file, line }) => {
+        const options = { cwd: dir, timeout: 60_000, maxBuffer: MAX_BYTES + 1, encoding: "buffer" as const };
+        const bytes = await exec("git", ["-C", "repo.git", "show", `HEAD:${file}`], options).then((r) => r.stdout, () => null);
+        const mime = bytes && pictureType(bytes);
+        return bytes && mime ? [{ path: file, line, mime, base64: bytes.toString("base64") }] : [];
+      }),
+    );
     const paths = [guidePath, ...tree.filter((f) => DEPENDENCY_FILE.test(f))];
     return {
       commit: (await git("-C", "repo.git", "rev-parse", "HEAD")).trim(),
       guidePath,
       files: Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)]))),
       tree,
+      pictures: pictures.flat(),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -52,7 +70,16 @@ export async function startRun(repo: string): Promise<string> {
   await checkMachines();
   const project = await fetchProject(repo);
   const { guidePath, commit } = project;
-  const steps = readGuide(project.files[guidePath], repo, commit);
+  let steps = readGuide(project.files[guidePath], repo, commit);
+  let first: Project = project;
+  if (!steps) {
+    const typed = await typeOutPictures(project);
+    steps = typed === null ? null : readGuide(typed, repo, commit);
+    if (typed !== null && steps) {
+      first = { ...project, files: { ...project.files, [guidePath]: typed } };
+      steps[0].note = "This guide shows its commands only in pictures. Nemotron typed them out.";
+    }
+  }
   if (!steps) throw new EngineError(`${guidePath} has no commands to follow. Try a project with a setup section.`);
 
   const run: Run = {
@@ -71,7 +98,7 @@ export async function startRun(repo: string): Promise<string> {
     listeners: new Set(),
   };
   runs.set(run.plan.id, run);
-  void testAndFix(run, project, commit, steps);
+  void testAndFix(run, project, first, commit, steps);
   return run.plan.id;
 }
 
@@ -86,16 +113,18 @@ function emit(run: Run, event: Unstamped): void {
 }
 
 /** Tests the guide, fixes what it can, and starts over on new machines until nothing more can be fixed. */
-async function testAndFix(run: Run, original: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
+async function testAndFix(run: Run, original: Project, first: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
-  const versions = [original];
+  const versions = [first];
+  const allSteps = [firstSteps];
+  const outcomes = new Map<number, Outcome>();
   const downloads = new Downloads();
   let steps = firstSteps;
   try {
     for (let attempt = 0; ; attempt++) {
       const project = versions[attempt];
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
-      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, steps, m)))).filter((p) => p !== null);
+      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, steps, m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
@@ -120,6 +149,7 @@ async function testAndFix(run: Run, original: Project, commit: string, firstStep
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;
+      allSteps.push(steps);
     }
   } catch (error) {
     console.error("The run stopped early", error);
@@ -130,10 +160,12 @@ async function testAndFix(run: Run, original: Project, commit: string, firstStep
   const best = bestAttempt(run);
   run.report = {
     guidePath: original.guidePath,
-    changes: Object.entries(versions[best].files)
+    // Commands typed out from a picture are no fix by themselves.
+    changes: best === 0 ? [] : Object.entries(versions[best].files)
       .filter(([path, after]) => after !== original.files[path])
       .map(([path, after]) => ({ path, before: original.files[path], after })),
     findings: findings.report(best),
+    pictures: outcomes.has(best) ? await comparePictures(versions[best], allSteps[best], outcomes.get(best)!) : [],
   };
   run.done = true;
   emit(run, { type: "run.finished", best });
@@ -171,10 +203,12 @@ async function testMachine(
   original: Project,
   steps: GuideStep[],
   machine: TestMachine,
+  outcomes: Map<number, Outcome>,
 ): Promise<MachineProblem | null> {
   let container: Container | null = null;
   /** The last demo or training command we stopped before it was done */
   let cutShort: GuideStep | null = null;
+  const output: Outcome["output"] = [];
   try {
     for (const step of steps) {
       const at = { attempt, machine: machine.id, step: step.id };
@@ -218,7 +252,9 @@ async function testMachine(
             if (written !== "passed") throw new Error(`Could not write ${path}`);
           }
           if (changed.length > 0) write("output", `Put in the fixed version of ${changed.join(" and ")}.`);
+          if (project.pictures?.length) await container.mark();
         }
+        if (step.kind === "run") output.push({ step: step.name, lines: log.filter((l) => l.level !== "command").slice(-60).map((l) => l.text.slice(0, 300)) });
         finish("passed");
       } catch (error) {
         console.error(error);
@@ -234,6 +270,15 @@ async function testMachine(
         finish("untested");
         return { diagnosis, step, command: "", log, machine: machine.id };
       }
+    }
+    // One working machine is enough to compare with the guide's pictures.
+    if (container && project.pictures?.length && nemotronEnabled() && !outcomes.has(attempt)) {
+      outcomes.set(attempt, { output, made: [] });
+      const made = await container.newPictures().catch(() => []);
+      outcomes.set(attempt, { output, made: made.flatMap(({ path, bytes }) => {
+        const mime = pictureType(bytes);
+        return mime ? [{ path, mime, base64: bytes.toString("base64") }] : [];
+      }) });
     }
     return null;
   } finally {

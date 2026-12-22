@@ -136,6 +136,22 @@ export class Container {
     });
   }
 
+  /** Pictures that appeared in the home folder since `mark` was called. */
+  mark = () => this.exec("touch /tmp/.pictures-from-here", 30, () => {});
+
+  async newPictures(): Promise<{ path: string; bytes: Buffer }[]> {
+    const lines: string[] = [];
+    await this.exec(
+      `find ~ -newer /tmp/.pictures-from-here -type f \\( -name '*.png' -o -name '*.jpg' \\) -size -2000k -not -path '*/site-packages/*' -not -path '*/.*' -print0 2>/dev/null | head -z -n 3 | while IFS= read -r -d '' f; do printf '\\n:%s\\n' "$(basename "$f" | tr -d '\\n')"; base64 "$f"; done`,
+      60,
+      (line) => lines.push(line),
+    );
+    return lines.join("\n").split(/^:/m).slice(1).map((part) => {
+      const [path, ...data] = part.split("\n");
+      return { path, bytes: Buffer.from(data.join(""), "base64") };
+    });
+  }
+
   async remove(): Promise<void> {
     await run("docker", ["rm", "--force", this.name]).catch(() => {});
   }

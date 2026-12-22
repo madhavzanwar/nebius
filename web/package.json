@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "machines": "engine/machine/build.sh",
-    "nemotron": "node --env-file-if-exists=.env.local engine/check-nemotron.mjs"
+    "nemotron": "node --env-file-if-exists=.env.local engine/check-nemotron.mjs",
+    "eval": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --config vitest.eval.mts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
