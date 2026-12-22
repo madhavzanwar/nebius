@@ -28,6 +28,8 @@ export interface Problem {
   /** The command that failed */
   command: string;
   log: LogLine[];
+  /** Pinned versions, as `name==version`, that have no ready-made file for this Python while newer ones do */
+  stale?: string[];
 }
 
 export interface Fix {
@@ -115,6 +117,12 @@ function addInstall(project: Project, problem: Problem, steps: GuideStep[], make
   return result ? { [project.guidePath]: result } : null;
 }
 
+const compare = (a: string, b: string): number => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+
 /** Applies a change to every file where it makes a difference. */
 function changeFiles(files: Files, change: (text: string, path: string) => string): Files | null {
   const changed = Object.entries(files).flatMap(([path, text]) => {
@@ -128,11 +136,34 @@ const isRequirements = (path: string) => /^requirements.*\.txt$/.test(path);
 const listed = (files: Files, name: string) =>
   Object.keys(files).filter(isRequirements).find((path) => new RegExp(`^\\s*${escape(name)}\\s*(\\[|[=<>~!;#]|$)`, "im").test(files[path]));
 
-const compare = (a: string, b: string): number => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
-  return 0;
-};
+/** The pins in the requirement files that this pip command reads. */
+export function pinsOf(command: string, files: Files): { name: string; version: string }[] {
+  const lists = /\bpip3? install\b/.test(command) ? Object.keys(files).filter((path) => isRequirements(path) && command.split(/\s+/).includes(path)) : [];
+  return lists.flatMap((path) => [...files[path].matchAll(/^([A-Za-z][\w.-]*)[ \t]*==[ \t]*(\d[\w.]*)[ \t]*(?:#.*)?\r?$/gm)].map(([, name, version]) => ({ name, version })));
+}
+
+/** Reads the versions out of pip's own list, which it prints when it cannot find the one we ask for. */
+export function isStale(version: string, pipOutput: string): boolean {
+  const ready = pipOutput.match(/from versions: ([^)]*)/)?.[1].split(/,\s*/).filter((v) => /^\d+(\.\d+)*$/.test(v)) ?? [];
+  // A package that never has ready-made files is always built, so an old version of it proves nothing.
+  return /^\d+(\.\d+)*$/.test(version) && ready.length > 0 && ready.every((v) => compare(v, version) > 0);
+}
+
+/** Keeps a pinned version for every Python where it still works, and allows newer ones from this Python on. */
+function loosenPin(files: Files, name: string, version: string, python: string): Files | null {
+  const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
+  const split = new RegExp(`^(${escape(name)}==${escape(version)}; python_version < ")([\\d.]+)("\\n${escape(name)}>=${escape(version)}; python_version >= ")[\\d.]+(?=")`, "gim");
+  return changeFiles(files, (text, path) =>
+    isRequirements(path)
+      ? text
+          .replace(split, (_, before: string, old: string, middle: string) => {
+            const from = compare(old, python) < 0 ? old : python;
+            return before + from + middle + from;
+          })
+          .replace(pin, `$1==${version}; python_version < "${python}"\n$1>=${version}; python_version >= "${python}"`)
+      : text,
+  );
+}
 
 /** Limits NumPy where the project asks for it without a limit of its own. */
 function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string): Fix | null {
@@ -162,6 +193,16 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
   const guide = files[guidePath];
   const inGuide = (text: string | null, description: string): Fix | null =>
     text && text !== guide ? { description, files: { [guidePath]: text } } : null;
+
+  // Where one pin is too old for this Python, its neighbours often are too. One change is enough for all of them.
+  if (problem.stale && problem.stale.length > 1 && problem.stale.some((pin) => pin.toLowerCase() === subject?.toLowerCase())) {
+    const { python } = problem.diagnosis;
+    const loosened = problem.stale.reduce<Files>((now, pin) => ({ ...now, ...loosenPin(now, ...(pin.split("==") as [string, string]), python!) }), files);
+    const changed = Object.fromEntries(Object.entries(loosened).filter(([path, text]) => text !== files[path]));
+    if (Object.keys(changed).length === 0) return null;
+    const pins = problem.stale.map((pin) => pin.replace("==", " "));
+    return { description: `Kept ${pins.slice(0, -1).join(", ")} and ${pins.at(-1)} for older Python versions, and allowed newer ones from Python ${python}, which has no ready-made files for them.`, files: changed };
+  }
 
   switch (rule) {
     case "managed-python": {
@@ -243,7 +284,7 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         .filter((v) => /^\d+(\.\d+)*$/.test(v) && compare(v, pin[2]) > 0)
         .sort(compare)[0];
       if (!next) return null;
-      const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}==${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
+      const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}[ \\t]*==[ \\t]*${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
       return changed && { description: `Changed ${pin[1]} from ${pin[2]} to ${next}, the closest newer version this Python can install.`, files: changed };
     }
 
@@ -253,14 +294,7 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
       const version = known ?? Object.entries(files).filter(([path]) => isRequirements(path)).map(([, text]) => text.match(new RegExp(`^${escape(name)}[ \\t]*==[ \\t]*([\\w.]+)`, "im"))?.[1]).find(Boolean);
       if (!version) return null;
       const { python } = problem.diagnosis;
-      const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
-      // The tested version stays for every Python where it still works.
-      const split = new RegExp(`^(${escape(name)}==${escape(version)}; python_version < ")[\\d.]+("\\n${escape(name)}>=${escape(version)}; python_version >= ")[\\d.]+(?=")`, "gim");
-      const changed = changeFiles(files, (text, path) =>
-        isRequirements(path)
-          ? text.replace(split, `$1${python}$2${python}`).replace(pin, `$1==${version}; python_version < "${python}"\n$1>=${version}; python_version >= "${python}"`)
-          : text,
-      );
+      const changed = loosenPin(files, name, version, python!);
       return changed && { description: `Kept ${name} ${version} for older Python versions, and allowed newer ones from Python ${python}.`, files: changed };
     }
 
@@ -274,7 +308,13 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
     case "missing-file": {
       // The script is in the project, only in another folder. One place to look leaves no doubt.
       const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
-      if (!script || !subject!.endsWith(script)) return null;
+      if (!script || !subject!.endsWith(script)) {
+        // The guide may name the command that gets the data, but only in a sentence far from this step.
+        const mentioned = guide.split("\n").filter((line) => /\bdownload/i.test(line)).flatMap((line) => [...line.matchAll(/`((?:make|bash|sh|python3?) [\w./-]+)`/g)].map((m) => m[1]));
+        const unused = [...new Set(mentioned)].filter((c) => !steps.some((s) => s.commands.includes(c)));
+        if (unused.length !== 1) return null;
+        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
+      }
       const places = project.tree.filter((p) => p.endsWith(`/${script}`));
       if (places.length !== 1 || project.tree.includes(script)) return null;
       const folder = places[0].slice(0, -script.length - 1);

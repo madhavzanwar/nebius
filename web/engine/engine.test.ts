@@ -3,8 +3,8 @@ import { diagnose, isErrorLine } from "./diagnose";
 import { afterCut, fixRound } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
-import { type Project, proposeFix } from "./fix";
-import { readGuide } from "./guide";
+import { isStale, pinsOf, type Project, proposeFix } from "./fix";
+import { packageName, readGuide } from "./guide";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
 const names = (markdown: string) => read(markdown).map((s) => s.name);
@@ -90,6 +90,35 @@ describe("reading a guide", () => {
     expect(names(guide).slice(2)).toEqual(["Download files", "Unpack files", "Build the project", "Run ./tiny train"]);
     expect(read(guide)[0].commands[1]).toBe("cd Tiny-Model");
     expect(read(guide)[4].commands).toEqual(["cd tiny-1.0", "make"]);
+  });
+
+  it("runs a Python example together with the ones it continues", () => {
+    const guide = `${block("pip install tiny-model")}\n${block("from tiny import Model\nm = Model()", "python")}\n${block("# m again\nm.train()", "python")}`;
+    const [, second] = read(guide).slice(-2);
+    expect(second.commands[0]).toContain("m = Model()\n# The guide's next example:\n# m again\nm.train()");
+    expect(second.note).toMatch(/continues the one before/);
+    const apart = `${block("import tiny\nm = 1", "python")}\n${block("import tiny\n# not m\nprint('m')", "python")}`;
+    expect(read(apart).at(-1)!.commands[0]).toBe("python3 - <<'END_OF_EXAMPLE'\nimport tiny\n# not m\nprint('m')\nEND_OF_EXAMPLE");
+  });
+
+  it("skips a Windows program, because the machines run Ubuntu", () => {
+    const guide = `${block("pip install torch")}\n## Windows\n${block("./tiny.exe -i a.jpg")}\n## Python\n${block("python a.py")}`;
+    expect(names(guide).slice(2)).toEqual(["Install torch", "Run a.py"]);
+  });
+
+  it("installs the published package once, and says which extras it left out", () => {
+    const guide = `${["pip install tiny-learn", "pip install tiny-learn[plot]", "pip install tiny-learn", "wget https://x.org/v1.zip\nunzip v1.zip\nrm v1.zip\ncd tiny-1", "python -m pip install -e ."].map((c) => block(c, "bash")).join("\n")}\n${block("import tiny", "python")}`;
+    const steps = readGuide(guide, "acme/tiny", "abc", "tiny-learn")!;
+    expect(steps.map((s) => s.name)).toEqual(["Start in an empty folder", "Create environment", "Install tiny-learn", "Run the example code"]);
+    expect(steps[2].note).toContain("tiny-learn[plot]");
+    // A script needs the source, so both installs stay.
+    expect(readGuide(`${guide}\n${block("python train.py")}`, "acme/tiny", "abc", "tiny-learn")!.map((s) => s.name)).toContain("Install the project");
+  });
+
+  it("finds the name a project has on PyPI", () => {
+    expect(packageName({ "pyproject.toml": '[project]\nname = "tiny-learn"\n[[project.maintainers]]\nname = "Someone"' })).toBe("tiny-learn");
+    expect(packageName({ "setup.py": "setup(\n  name='tiny')" })).toBe("tiny");
+    expect(packageName({ "pyproject.toml": '[tool.x]\nname = "other"' })).toBeUndefined();
   });
 
   it("returns null when there is nothing to run", () => {
@@ -222,6 +251,36 @@ describe("fixing a guide", () => {
     expect(fixed.after["requirements.txt"]).toBe('numpy==1.24.1; python_version < "3.12"\nnumpy>=1.24.1; python_version >= "3.12" # the model\nnumpy-stl==1.24.1\n');
   });
 
+  it("loosens every pin that is too old in one go, from the oldest Python that needs it", () => {
+    const list = "numpy == 1.19.4\ngym==0.21.0\ntorch == 1.8.0\n";
+    const project: Project = { guidePath: "README.md", files: { "README.md": block("pip install -r requirements.txt"), "requirements.txt": list }, tree: [] };
+    const problem = (python: string) => {
+      const log = [{ level: "error" as const, text: "ERROR: No matching distribution found for torch==1.8.0" }];
+      return { diagnosis: diagnose(log, python), step: read(project.files["README.md"]).at(-1)!, command: "pip install -r requirements.txt", log, stale: ["numpy==1.19.4", "torch==1.8.0"] };
+    };
+    const first = proposeFix(project, problem("3.10"), [])!;
+    const wanted = 'numpy==1.19.4; python_version < "3.10"\nnumpy>=1.19.4; python_version >= "3.10"\ngym==0.21.0\ntorch==1.8.0; python_version < "3.10"\ntorch>=1.8.0; python_version >= "3.10"\n';
+    expect(first.files["requirements.txt"]).toBe(wanted);
+    const after = { ...project, files: { ...project.files, ...first.files } };
+    expect(proposeFix(after, problem("3.12"), [])).toBeNull();
+    const other = proposeFix(project, problem("3.12"), [])!;
+    expect(proposeFix({ ...project, files: { ...project.files, ...other.files } }, problem("3.10"), [])!.files["requirements.txt"]).toBe(wanted);
+    expect(pinsOf("pip install -r requirements.txt", project.files).map((p) => p.name)).toEqual(["numpy", "gym", "torch"]);
+    expect(pinsOf("python train.py", project.files)).toEqual([]);
+  });
+
+  it("calls a pin too old only when pip has newer ready-made files and none for that version", () => {
+    const list = (versions: string) => `ERROR: Could not find a version that satisfies the requirement numpy==0 (from versions: ${versions})`;
+    expect(isStale("1.19.4", list("1.21.2, 1.22.0rc1, 1.26.0"))).toBe(true);
+    expect(isStale("1.26.0", list("1.21.2, 1.26.0"))).toBe(false);
+    expect(isStale("0.21.0", list("none"))).toBe(false);
+  });
+
+  it("changes a pin that is written with spaces", () => {
+    const error = "ERROR: Could not find a version that satisfies the requirement torch==1.8.0 (from versions: 1.11.0, 2.0.0)\nERROR: No matching distribution found for torch==1.8.0";
+    expect(fix(block("pip install -r requirements.txt"), "pip", error, { "requirements.txt": "torch == 1.8.0\n" })!.after["requirements.txt"]).toBe("torch==1.11.0\n");
+  });
+
   it("does not blame the pin when a system header is missing, or when nothing was pinned", () => {
     expect(why(...failedBuild.split("\n").slice(0, 3), "x.c:3: fatal error: portaudio.h: No such file or directory").rule).toBe("missing-header");
     expect(why(...failedBuild.replace("==1.24.1", "").split("\n")).rule).toBe("removed-module");
@@ -238,6 +297,13 @@ describe("fixing a guide", () => {
     const guide = "## Usage\n\n```python train.py```\n";
     expect(fix(guide, "train.py", error, {}, ["tiny/train.py"])!.commands.slice(-2)).toEqual(["cd tiny", "python train.py"]);
     expect(fix(guide, "train.py", error, {}, ["tiny/train.py", "big/train.py"])).toBeNull();
+  });
+
+  it("adds the download command that the guide mentions in a sentence, when a data file is missing", () => {
+    const error = "FileNotFoundError: [Errno 2] No such file or directory: './data/a.csv'";
+    const guide = `## Data\n1. Build with: \`make init\`.\n2. Download the data using: \`make dataset\`.\n## Usage\n${block("python train.py")}`;
+    expect(fix(guide, "train.py", error)!.commands.slice(-2)).toEqual(["make dataset", "python train.py"]);
+    expect(fix(guide.replace("Download", "Get"), "train.py", error)).toBeNull();
   });
 
   it("does not blame the guide for a file that a stopped training run had not saved yet", () => {
