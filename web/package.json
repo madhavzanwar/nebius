@@ -8,7 +8,8 @@
     "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "machines": "engine/machine/build.sh"
+    "machines": "engine/machine/build.sh",
+    "nemotron": "node --env-file-if-exists=.env.local engine/check-nemotron.mjs"
   },
   "dependencies": {
     "clsx": "^2.1.1",

@@ -14,14 +14,22 @@ interface Entry {
   /** The attempt that failed and led to the change */
   fixedAfter?: number;
   change?: string;
+  /** A better explanation than the rules had */
+  advice?: Explanation;
 }
+
+type Explanation = Pick<Finding, "title" | "cause" | "fix">;
+
+const plain = (text: string) => text.replace(/\d+/g, "0");
 
 /** Keeps track of each problem over all attempts, so the report can say which ones are really gone. */
 export class Findings {
   private entries: Entry[] = [];
 
   private find({ diagnosis, step }: Problem): Entry | undefined {
-    return this.entries.find((e) => e.diagnosis.title === diagnosis.title && e.stepName === step.name);
+    // All unknown errors share one title, so those are told apart by their text. Numbers in it differ per machine.
+    const same = (d: Diagnosis) => d.title === diagnosis.title && (d.kind !== "unknown" || plain(d.text) === plain(diagnosis.text));
+    return this.entries.find((e) => same(e.diagnosis) && e.stepName === step.name);
   }
 
   add(attempt: number, problem: Seen): void {
@@ -44,6 +52,11 @@ export class Findings {
     return problems.filter((p, i) => problems.findIndex((q) => this.find(q) === this.find(p)) === i);
   }
 
+  explain(problem: Problem, { title, cause, fix }: Explanation): void {
+    const entry = this.find(problem);
+    if (entry) entry.advice = { title, cause, fix };
+  }
+
   applied(attempt: number, problem: Problem, change: string): void {
     const entry = this.find(problem);
     if (entry) Object.assign(entry, { fixedAfter: attempt, change });
@@ -61,13 +74,15 @@ export class Findings {
       this.entries.some((front) => front !== e && on(front, e.evidence.attempt - 1, e.evidence.machine));
     return this.entries
       .filter((e) => e.evidence.attempt <= best || isBehind(e))
-      .map(({ diagnosis: { kind, title, cause, fix }, evidence, seenOn, fixedAfter, change }) => {
+      .map(({ diagnosis, advice, evidence, seenOn, fixedAfter, change }) => {
+        const { title, cause, fix } = advice ?? diagnosis;
+        const kind = diagnosis.kind;
         const behind = evidence.attempt > best;
         const machines = [...new Set([...seenOn].filter(([attempt]) => behind || attempt <= best).flatMap(([, ids]) => [...ids]))];
         const stillOn = behind ? machines : [...(seenOn.get(best) ?? [])];
         const tested = !behind && fixedAfter !== undefined && fixedAfter < best;
         const outcome = !tested || stillOn.length === machines.length ? "open" : stillOn.length > 0 ? "partly" : "fixed";
-        return { kind, title, cause, fix: outcome === "open" ? fix : change!, outcome, stillOn, machines, evidence, ...(behind && { behind }) };
+        return { kind, title, cause, fix: outcome === "open" ? fix : change!, outcome, stillOn, machines, evidence, ...(behind && { behind }), ...(advice && { byNemotron: true }) };
       });
   }
 }

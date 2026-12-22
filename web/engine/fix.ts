@@ -36,6 +36,7 @@ const KNOWN_PACKAGES: Record<string, string> = {
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub").split(" ").map((n) => [n, n]),
   ),
 };
+export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
 const SYSTEM_PACKAGES: Record<string, string> = {
   ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
 };

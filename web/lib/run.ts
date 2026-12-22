@@ -34,6 +34,8 @@ export interface Finding {
   machines: string[];
   /** It only showed up in a later test, once the problem in front of it was out of the way. */
   behind?: boolean;
+  /** Explained by the Nemotron model, because no fixed rule knew the error */
+  byNemotron?: boolean;
   evidence: { attempt: number; machine: string; step: string; text: string };
 }
 

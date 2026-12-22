@@ -23,11 +23,16 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 |---|---|---|
 | `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working | 180 |
 | `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested" | 1800 |
+| `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
+| `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
+
+Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to start. The key stays on the server and never reaches the browser or a test machine. Check the key with `npm run nemotron`.
 
 ## How a fix is made
 
-1. Every problem of a round gets the smallest change that solves it.
+1. Fixed rules solve the problems they know with the smallest change. For the rest, Nemotron on Nebius Token Factory reads the log and the guide, explains the cause and may propose a change.
+   Its explanation is kept only if it quotes a real line of the log. Its change is tested only if it keeps every step, adds no new web address and installs no unknown package.
 2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to four fixes.
 3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch.
 
@@ -49,6 +54,7 @@ npm run build
 | `design.md` | Design rules for the interface |
 | `web/app` | The three screens: home, run, report |
 | `web/components` | Matrix, log viewer, guide diff and smaller parts |
+| `web/engine/nemotron.ts` | Asks Nemotron, and checks its answer |
 | `web/engine/guide.ts` | Turns a README into steps |
 | `web/engine/machine.ts` | Starts fresh machines and runs commands in them |
 | `web/engine/diagnose.ts` | Explains why a step failed |

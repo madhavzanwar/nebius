@@ -10,6 +10,7 @@ import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
 import { type GuideStep, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
+import { askNemotron } from "./nemotron";
 import { type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
@@ -102,7 +103,14 @@ async function testAndFix(run: Run, original: Project, commit: string, firstStep
       let next = project;
       for (const p of findings.unique(problems)) {
         if (p.diagnosis.kind === "untested") continue;
-        const fix = proposeFix(next, p, steps);
+        let fix = proposeFix(next, p, steps);
+        if (!fix) {
+          const python = MACHINES.find((m) => m.id === p.machine)!.python;
+          const advice = await askNemotron(next, p, steps, python, (guide) => readGuide(guide, run.plan.repo, commit));
+          if (!advice) continue;
+          findings.explain(p, advice);
+          fix = advice.files && { description: advice.fix, files: advice.files };
+        }
         if (!fix) continue;
         next = { ...next, files: { ...next.files, ...fix.files } };
         findings.applied(attempt, p, fix.description);
