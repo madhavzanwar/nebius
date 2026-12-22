@@ -95,7 +95,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
                 </div>
                 <div className="min-w-0">
                   <p className="text-caption text-muted">
-                    {attempt > 0 && `Appeared after fix ${attempt}. `}
+                    {finding.behind ? "Hidden until the problem before it was out of the way. " : attempt > 0 && `Appeared after fix ${attempt}. `}
                     Seen on{" "}
                     {machineList(finding.machines)}
                   </p>

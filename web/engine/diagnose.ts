@@ -2,12 +2,14 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "other";
+  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
   /** The package, module or program it is about */
   subject?: string;
+  /** The Python version of the machine, when the fix depends on it */
+  python?: string;
   kind: FindingKind;
   title: string;
   cause: string;
@@ -106,6 +108,16 @@ const RULES: Rule[] = [
       title: `Python ${python} no longer includes ${m[1]}`,
       cause: `The project uses ${m[1]}, which was removed from Python in version 3.12.`,
       fix: m[1] === "distutils" ? "Install setuptools first, or state that Python 3.11 is the newest that works." : "State that Python 3.11 is the newest that works.",
+    }),
+  },
+  {
+    pattern: /^error: .*\beasy_install-/,
+    kind: "guide",
+    name: "setuptools",
+    explain: () => ({
+      title: "The old install command picks packages that do not install",
+      cause: "python setup.py install does not use pip. It can choose unfinished releases, and it cannot install many modern packages.",
+      fix: "Install with pip install . in place of setup.py.",
     }),
   },
   {
@@ -232,8 +244,40 @@ export const isErrorLine = (text: string): boolean =>
   /^\s*(?:ERROR|error|fatal|E): |^(?:[\w.]+\.)?\w*(?:Error|Exception)(?::|$)|^Traceback |command not found$/.test(text);
 
 /** Explains a failed step from its log. */
+/** Causes inside a package build that say more than "this version is too old". */
+const OTHER_BUILD_FAULT = /fatal error: \S+: No such file|The 'sklearn' PyPI package|Max retries exceeded|No space left/;
+
+/**
+ * An old pinned version often has no ready-made file for a new Python. pip then builds it from source,
+ * and whatever stops that build says nothing about the project itself.
+ */
+function oldPin(output: string[], python: string): Diagnosis | null {
+  const at = output.findLastIndex((l) => /error: metadata-generation-failed|subprocess-exited-with-error|BackendUnavailable|Failed building wheel for/.test(l));
+  if (at < 0 || output.some((l) => OTHER_BUILD_FAULT.test(l))) return null;
+  const same = (a: string, b: string) => a.toLowerCase().replace(/[-_.]+/g, "-") === b.toLowerCase().replace(/[-_.]+/g, "-");
+  const source = /(?:Downloading|Using cached) (?:\S*\/)?([\w.-]+?)-(\d[\w.]*?)\.(?:tar\.gz|zip)\b/;
+  const named = output.findLast((l) => /Failed building wheel for/.test(l))?.match(/wheel for ([\w.-]+)/)?.[1];
+  // Without a name, it is the package that pip had just downloaded.
+  const text = output.slice(0, at).findLast((l) => source.test(l) && (!named || same(l.match(source)![1], named)));
+  const name = text?.match(source)?.[1];
+  const pin = name && output.map((l) => l.match(/^\s*Collecting ([\w.-]+)==([\w.]+)/)).find((m) => m && same(m[1], name));
+  if (!text || !pin) return null;
+  return {
+    kind: "guide",
+    rule: "old-pin",
+    subject: `${pin[1]}==${pin[2]}`,
+    python,
+    title: `${pin[1]} ${pin[2]} does not install on Python ${python}`,
+    cause: `This pinned version has no ready-made file for Python ${python}, so pip tried to build it from source and failed.`,
+    fix: `Allow a newer ${pin[1]} on Python ${python}.`,
+    text: text.trim(),
+  };
+}
+
 export function diagnose(log: LogLine[], python: string): Diagnosis {
   const output = log.filter((l) => l.level !== "command").map((l) => l.text);
+  const old = oldPin(output, python);
+  if (old) return old;
   for (const rule of RULES) {
     // The last match is closest to the failure.
     const text = output.findLast((l) => rule.pattern.test(l));

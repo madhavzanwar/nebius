@@ -32,6 +32,8 @@ export interface Finding {
   outcome: "fixed" | "partly" | "open";
   stillOn: string[];
   machines: string[];
+  /** It only showed up in a later test, once the problem in front of it was out of the way. */
+  behind?: boolean;
   evidence: { attempt: number; machine: string; step: string; text: string };
 }
 

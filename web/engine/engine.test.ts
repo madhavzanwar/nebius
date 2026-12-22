@@ -164,6 +164,13 @@ describe("fixing a guide", () => {
     expect(fix("    $ python setup.py install", "setup.py", "ModuleNotFoundError: No module named 'setuptools'")!.commands).toContain("pip install .");
   });
 
+  it("changes a command that is a whole block on one line", () => {
+    const guide = "## Installation\n\n```python setup.py install```\n\n## Usage\n\n```python train.py```\n";
+    const fixed = fix(guide, "setup.py", "error: Couldn't find a setup script in /tmp/easy_install-56x3/scipy-2.0.0rc1.tar.gz")!;
+    expect(fixed.after["README.md"]).toBe(guide.replace("python setup.py install", "pip install ."));
+    expect(fix(guide, "setup.py", "error: externally-managed-environment")!.after["README.md"]).toContain("```bash\npython3 -m venv .venv\n");
+  });
+
   it("adds a missing package after the other installs", () => {
     const guide = `${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install -e .")}\n${block("import tiny", "python")}`;
     expect(fix(guide, "import tiny", "ModuleNotFoundError: No module named 'numpy'")!.after["README.md"]).toContain("pip install -e .\npip install numpy\n```");
@@ -204,6 +211,20 @@ describe("fixing a guide", () => {
     expect(fixed.after["README.md"]).toContain("$ cd Tiny-Model && python3 -m venv env && source env/bin/activate\n");
   });
 
+  const failedBuild =
+    ["Collecting numpy==1.24.1", "  Downloading numpy-1.24.1.tar.gz (10.9 MB)", "ERROR: Exception:", "BackendUnavailable: Traceback", `ModuleNotFoundError: No module named 'distutils'`].join("\n");
+
+  it("keeps an old pin where it works, and allows a newer version on the Python that cannot build it", () => {
+    const files = { "requirements.txt": "numpy==1.24.1 # the model\nnumpy-stl==1.24.1\n" };
+    const fixed = fix(block("pip install -r requirements.txt"), "pip", failedBuild, files)!;
+    expect(fixed.after["requirements.txt"]).toBe('numpy==1.24.1; python_version < "3.12"\nnumpy>=1.24.1; python_version >= "3.12" # the model\nnumpy-stl==1.24.1\n');
+  });
+
+  it("does not blame the pin when a system header is missing, or when nothing was pinned", () => {
+    expect(why(...failedBuild.split("\n").slice(0, 3), "x.c:3: fatal error: portaudio.h: No such file or directory").rule).toBe("missing-header");
+    expect(why(...failedBuild.replace("==1.24.1", "").split("\n")).rule).toBe("removed-module");
+  });
+
   it("moves system packages from Python 2 to Python 3", () => {
     const fixed = fix(block("apt-get install -y python-setuptools python-pip"), "apt-get", "E: Unable to locate package python-pip")!;
     expect(fixed.commands.at(-1)).toBe("apt-get install -y python3-setuptools python3-pip");
@@ -232,8 +253,18 @@ describe("reporting problems over several attempts", () => {
     expect(f.report(1).map((x) => [x.title, x.machines, x.outcome, x.fix])).toEqual([
       ["A", ["m1", "m2"], "fixed", "Did A."],
       ["B", ["m1"], "open", "Try this."],
+      ["C", ["m1"], "open", "Try this."],
     ]);
+    expect(f.report(1).map((x) => x.behind ?? false)).toEqual([false, false, true]);
     expect(f.report(0).every((x) => x.outcome === "open")).toBe(true);
+  });
+
+  it("leaves out trouble that a discarded fix caused on a machine that worked", () => {
+    const f = new Findings();
+    f.add(0, seen("A", "m1"));
+    f.applied(0, seen("A", "m1"), "Did A.");
+    f.add(1, seen("D", "m2"));
+    expect(f.report(0).map((x) => x.title)).toEqual(["A"]);
   });
 
   it("says where a problem remains when a fix helped only some machines", () => {

@@ -49,16 +49,25 @@ export class Findings {
     if (entry) Object.assign(entry, { fixedAfter: attempt, change });
   }
 
-  /** What to report when `best` is the recommended attempt. Trouble caused by a discarded fix is left out. */
+  /**
+   * What to report when `best` is the recommended attempt. A later test that got past a problem shows
+   * the next one behind it, which is worth knowing even though that test did not lead to a patch.
+   */
   report(best: number): Finding[] {
+    const on = (e: Entry, attempt: number, machine: string) => e.seenOn.get(attempt)?.has(machine) ?? false;
+    // A machine that worked before the change was broken by it, so what stops it there is our own doing.
+    const isBehind = (e: Entry) =>
+      e.diagnosis.kind !== "untested" &&
+      this.entries.some((front) => front !== e && on(front, e.evidence.attempt - 1, e.evidence.machine));
     return this.entries
-      .filter((e) => e.evidence.attempt <= best)
+      .filter((e) => e.evidence.attempt <= best || isBehind(e))
       .map(({ diagnosis: { kind, title, cause, fix }, evidence, seenOn, fixedAfter, change }) => {
-        const machines = [...new Set([...seenOn].filter(([attempt]) => attempt <= best).flatMap(([, ids]) => [...ids]))];
-        const stillOn = [...(seenOn.get(best) ?? [])];
-        const tested = fixedAfter !== undefined && fixedAfter < best;
+        const behind = evidence.attempt > best;
+        const machines = [...new Set([...seenOn].filter(([attempt]) => behind || attempt <= best).flatMap(([, ids]) => [...ids]))];
+        const stillOn = behind ? machines : [...(seenOn.get(best) ?? [])];
+        const tested = !behind && fixedAfter !== undefined && fixedAfter < best;
         const outcome = !tested || stillOn.length === machines.length ? "open" : stillOn.length > 0 ? "partly" : "fixed";
-        return { kind, title, cause, fix: outcome === "open" ? fix : change!, outcome, stillOn, machines, evidence };
+        return { kind, title, cause, fix: outcome === "open" ? fix : change!, outcome, stillOn, machines, evidence, ...(behind && { behind }) };
       });
   }
 }

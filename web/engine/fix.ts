@@ -50,9 +50,16 @@ function findCommand(guide: string, command: string): { index: number; prefix: s
 }
 
 function changeLines(guide: string, command: string, change: (prefix: string, line: string) => string[]): string | null {
+  const lines = guide.split("\n");
+  // A whole block on one line, such as ```python train.py```
+  const alone = lines.findIndex((line) => line.match(/^\s*(```+)([^`]+)\1\s*$/)?.[2].trim() === command);
+  if (alone >= 0) {
+    const changed = change("", command);
+    lines.splice(alone, 1, ...(changed.length === 1 ? [lines[alone].replace(command, () => changed[0])] : ["```bash", ...changed, "```"]));
+    return lines.join("\n");
+  }
   const at = findCommand(guide, command);
   if (!at) return null;
-  const lines = guide.split("\n");
   lines.splice(at.index, 1, ...change(at.prefix, lines[at.index]));
   return lines.join("\n");
 }
@@ -227,6 +234,20 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
       if (!next) return null;
       const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}==${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
       return changed && { description: `Changed ${pin[1]} from ${pin[2]} to ${next}, the closest newer version this Python can install.`, files: changed };
+    }
+
+    case "old-pin": {
+      const [name, version] = subject!.split("==");
+      const { python } = problem.diagnosis;
+      const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
+      // The tested version stays for every Python where it still works.
+      const split = new RegExp(`^(${escape(name)}==${escape(version)}; python_version < ")[\\d.]+("\\n${escape(name)}>=${escape(version)}; python_version >= ")[\\d.]+(?=")`, "gim");
+      const changed = changeFiles(files, (text, path) =>
+        isRequirements(path)
+          ? text.replace(split, `$1${python}$2${python}`).replace(pin, `$1==${version}; python_version < "${python}"\n$1>=${version}; python_version >= "${python}"`)
+          : text,
+      );
+      return changed && { description: `Kept ${name} ${version} for older Python versions, and allowed newer ones from Python ${python}.`, files: changed };
     }
 
     case "numpy-removed":
