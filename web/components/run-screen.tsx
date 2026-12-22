@@ -4,9 +4,10 @@ import clsx from "clsx";
 import { ArrowRight, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { type CellRef, defaultCell, machineName, passCount, type RunEvent, type RunPlan, type RunState } from "@/lib/run";
+import { type CellRef, countStatus, defaultCell, machineName, passCount, type RunEvent, type RunPlan, type RunState } from "@/lib/run";
+import { useLive } from "@/lib/use-live";
 import { usePlayback } from "@/lib/use-playback";
-import { attemptName } from "./comparison";
+import { attemptName, resultTitle } from "./comparison";
 import { LogViewer } from "./log-viewer";
 import { Matrix } from "./matrix";
 import { RunHeader } from "./run-header";
@@ -20,21 +21,41 @@ function progress(plan: RunPlan, state: RunState): string {
   if (state.phase === "waiting" || attempt < 0) return "Preparing machines…";
   const passed = passCount(plan, state.attempts[attempt]);
   if (state.phase === "fixing") return `The original guide works on ${passed} of ${total} machines. Fixing it…`;
-  if (state.phase === "finished") return `The ${attempt === 0 ? "original" : "fixed"} guide works on ${passed} of ${total} machines`;
+  if (state.phase === "finished") return resultTitle(plan, state.attempts[attempt], attempt === 0 ? "original" : "fixed");
   return `Testing the ${attempt === 0 ? "original" : "fixed"} guide on ${total} fresh machines…`;
 }
 
-export function RunScreen({
-  plan,
-  events,
-  open,
-}: {
+interface ScreenProps {
   plan: RunPlan;
   events: RunEvent[];
-  /** Opens the finished run at one attempt, and at one log if a cell is given */
+  /** Opens the run at one attempt, and at one log if a cell is given */
   open?: { attempt: number; cell?: CellRef };
+}
+
+export function SampleRunScreen({ plan, events, open }: ScreenProps) {
+  const { state, clock, ...playback } = usePlayback(plan, events, SPEED, open !== undefined);
+  return <RunView plan={plan} state={state} clock={clock} open={open} playback={playback} />;
+}
+
+export function LiveRunScreen({ plan, events, open, done }: ScreenProps & { done: boolean }) {
+  const { state, clock, lost } = useLive(plan, events, done);
+  return <RunView plan={plan} state={state} clock={clock} open={open} lost={lost} />;
+}
+
+function RunView({
+  plan,
+  state,
+  clock,
+  open,
+  playback,
+  lost = false,
+}: Omit<ScreenProps, "events"> & {
+  state: RunState;
+  clock: number;
+  /** Only a recorded run can be paused, skipped and replayed */
+  playback?: Pick<ReturnType<typeof usePlayback>, "paused" | "togglePause" | "skip" | "restart">;
+  lost?: boolean;
 }) {
-  const { state, clock, paused, togglePause, skip, restart } = usePlayback(plan, events, SPEED, open !== undefined);
   const [pickedAttempt, setPickedAttempt] = useState<number | null>(open?.attempt ?? null);
   const [pickedCell, setPickedCell] = useState<CellRef | null>(open?.cell ?? null);
 
@@ -57,33 +78,35 @@ export function RunScreen({
       <RunHeader plan={plan} title={message}>
         {finished ? (
           <>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                pick(null, null);
-                restart();
-              }}
-            >
-              <RotateCcw aria-hidden />
-              Replay
-            </Button>
+            {playback && (
+              <Button
+                variant="quiet"
+                onClick={() => {
+                  pick(null, null);
+                  playback.restart();
+                }}
+              >
+                <RotateCcw aria-hidden />
+                Replay
+              </Button>
+            )}
             <Link href={`/runs/${plan.id}/report`} className={buttonClass("primary")}>
               View report
               <ArrowRight aria-hidden />
             </Link>
           </>
-        ) : (
+        ) : playback ? (
           <>
-            <Button variant="quiet" onClick={togglePause}>
-              {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
-              {paused ? "Resume" : "Pause"}
+            <Button variant="quiet" onClick={playback.togglePause}>
+              {playback.paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+              {playback.paused ? "Resume" : "Pause"}
             </Button>
-            <Button onClick={skip}>
+            <Button onClick={playback.skip}>
               <SkipForward aria-hidden />
               Skip to result
             </Button>
           </>
-        )}
+        ) : null}
       </RunHeader>
       <p className="sr-only" role="status">
         {message}
@@ -93,7 +116,7 @@ export function RunScreen({
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
             <div role="group" aria-label="Attempt" className="flex gap-1">
-              {[0, 1].map((i) => {
+              {(plan.sample ? [0, 1] : state.attempts.map((_, i) => i)).map((i) => {
                 const started = state.attempts[i];
                 return (
                   <button
@@ -116,6 +139,7 @@ export function RunScreen({
               })}
             </div>
             {!finished && plan.sample && <p className="text-caption text-muted">Scripted sample, {SPEED}× speed</p>}
+            {lost && <p className="text-caption text-muted">Connection lost. Reconnecting…</p>}
           </div>
 
           <Matrix

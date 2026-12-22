@@ -83,7 +83,7 @@ Geist Sans for the interface. Geist Mono for anything a developer could paste: c
 
 ## 7. Components
 
-**Matrix.** Rows are steps, columns are machines. A real `<table>` with row and column headers. Each finished or running cell is a button that opens its log. States: waiting, running, passed, failed, skipped. On phones the cells show icons only, and the full status stays in the accessible name.
+**Matrix.** Rows are steps, columns are machines. A real `<table>` with row and column headers. Each finished or running cell is a button that opens its log. States: waiting, running, passed, failed, not tested, skipped. "Not tested" is blue: our machine could not run the step, so it never counts against the guide. On phones the cells show icons only, and the full status stays in the accessible name.
 
 **Run playback.** Pause and skip while it runs, replay when it ends. The picked attempt and cell are kept in the URL, so a refresh or a shared link opens the same log.
 

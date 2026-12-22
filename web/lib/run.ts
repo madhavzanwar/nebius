@@ -2,7 +2,7 @@
  * The contract between the test engine and the UI. The engine emits RunEvents in order;
  * the UI folds them into a RunState. The sample run uses exactly the same path.
  */
-export type StepStatus = "waiting" | "running" | "passed" | "failed" | "skipped";
+export type StepStatus = "waiting" | "running" | "passed" | "failed" | "untested" | "skipped";
 export type LogLevel = "command" | "output" | "error" | "success";
 export type Phase = "waiting" | "testing" | "fixing" | "finished";
 
@@ -19,7 +19,11 @@ export interface Step {
   name: string;
 }
 
+/** guide: the guide or project is wrong. untested: our machine could not run it. */
+export type FindingKind = "guide" | "untested" | "unknown";
+
 export interface Finding {
+  kind: FindingKind;
   title: string;
   cause: string;
   fix: string;
@@ -48,7 +52,7 @@ export type RunEvent = { t: number } & (
   | { type: "attempt.started"; attempt: number }
   | { type: "step.started"; attempt: number; machine: string; step: string }
   | { type: "log"; attempt: number; machine: string; step: string; level: LogLevel; text: string }
-  | { type: "step.finished"; attempt: number; machine: string; step: string; status: "passed" | "failed" }
+  | { type: "step.finished"; attempt: number; machine: string; step: string; status: "passed" | "failed" | "untested" }
   | { type: "fix.started" }
   | { type: "run.finished" }
 );
@@ -111,7 +115,7 @@ export function applyEvent(plan: RunPlan, previous: RunState, event: RunEvent): 
       return patchCell(state, event, (c) => ({ ...c, log: [...c.log, { level: event.level, text: event.text }] }));
     case "step.finished": {
       let next = patchCell(state, event, (c) => ({ ...c, status: event.status, endedAt: event.t }));
-      if (event.status === "failed") {
+      if (event.status !== "passed") {
         // Later steps depend on this one, so that machine stops here.
         const index = plan.steps.findIndex((s) => s.id === event.step);
         for (const step of plan.steps.slice(index + 1)) {
@@ -133,12 +137,15 @@ export const replay = (plan: RunPlan, events: RunEvent[]): RunState =>
 export function machineStatus(attempt: Attempt, machineId: string): StepStatus {
   const cells = Object.values(attempt[machineId] ?? {});
   if (cells.some((c) => c.status === "failed")) return "failed";
+  if (cells.some((c) => c.status === "untested")) return "untested";
   if (cells.length > 0 && cells.every((c) => c.status === "passed")) return "passed";
   return cells.some((c) => c.status !== "waiting") ? "running" : "waiting";
 }
 
-export const passCount = (plan: RunPlan, attempt: Attempt): number =>
-  plan.machines.filter((m) => machineStatus(attempt, m.id) === "passed").length;
+export const countStatus = (plan: RunPlan, attempt: Attempt, status: StepStatus): number =>
+  plan.machines.filter((m) => machineStatus(attempt, m.id) === status).length;
+
+export const passCount = (plan: RunPlan, attempt: Attempt): number => countStatus(plan, attempt, "passed");
 
 export interface CellRef {
   machine: string;
@@ -150,7 +157,7 @@ export function defaultCell(plan: RunPlan, attempt: Attempt): CellRef {
   const refs = plan.machines.flatMap((m) => plan.steps.map((s) => ({ machine: m.id, step: s.id })));
   const cellOf = (r: CellRef) => attempt[r.machine][r.step];
   const byFailureTime = refs
-    .filter((r) => cellOf(r).status === "failed")
+    .filter((r) => cellOf(r).status === "failed" || cellOf(r).status === "untested")
     .sort((a, b) => cellOf(a).endedAt! - cellOf(b).endedAt!);
   if (byFailureTime[0]) return byFailureTime[0];
   const first = refs.filter((r) => r.machine === plan.machines[0].id);

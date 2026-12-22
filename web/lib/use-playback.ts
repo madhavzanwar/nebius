@@ -5,10 +5,7 @@ import { applyEvent, initialState, type RunEvent, type RunPlan } from "./run";
 
 const TICK_MS = 100;
 
-/**
- * Plays recorded events on a sped-up clock. When the test engine exists, a hook with the same
- * return shape can fold its live events instead, and the screens stay unchanged.
- */
+/** Plays recorded events on a sped-up clock. Real runs use `useLive`. */
 export function usePlayback(plan: RunPlan, events: RunEvent[], speed: number, startFinished: boolean) {
   const end = events.at(-1)?.t ?? 0;
   const [clock, setClock] = useState(startFinished ? end : 0);

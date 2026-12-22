@@ -1,0 +1,202 @@
+import type { Finding, FindingKind, LogLine } from "@/lib/run";
+
+export interface Diagnosis {
+  kind: FindingKind;
+  title: string;
+  cause: string;
+  fix: string;
+  /** The log line that proves it */
+  text: string;
+}
+
+interface Rule {
+  pattern: RegExp;
+  kind: FindingKind;
+  explain: (m: RegExpMatchArray, python: string) => Omit<Diagnosis, "kind" | "text">;
+}
+
+/** Packages whose import name differs from the name pip needs */
+const PIP_NAMES: Record<string, string> = {
+  cv2: "opencv-python", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml",
+  bs4: "beautifulsoup4", pkg_resources: "setuptools", distutils: "setuptools",
+};
+
+/** The first rule that matches wins, so exact causes come before general ones. */
+const RULES: Rule[] = [
+  {
+    pattern: /Torch not compiled with CUDA enabled|No CUDA GPUs are available|Found no NVIDIA driver|libcuda\.so|CUDA_HOME environment variable is not set|no NVIDIA GPU detected|Attempting to deserialize object on a CUDA device/i,
+    kind: "untested",
+    explain: () => ({
+      title: "This step needs a GPU",
+      cause: "The command asks for an NVIDIA GPU, and this machine has only a CPU.",
+      fix: "Test it on a GPU machine. If the project also runs on a CPU, the guide should show that command.",
+    }),
+  },
+  {
+    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPSConnectionPool\(host=)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:) (?:403|429|5\d\d)\b/i,
+    kind: "untested",
+    explain: (m) => ({
+      title: m[1] ? `Could not reach ${m[1]}` : "A download was refused",
+      cause: "The step downloads something that this test machine could not get. That may be our network and not the guide.",
+      fix: "Test again from a machine with open internet access.",
+    }),
+  },
+  {
+    pattern: /No space left on device|MemoryError|DefaultCPUAllocator: can't allocate memory|^Killed$/,
+    kind: "untested",
+    explain: () => ({
+      title: "The test machine was too small",
+      cause: "The step ran out of memory or disk space on this machine.",
+      fix: "Test it on a bigger machine, and state the needed size in the guide.",
+    }),
+  },
+  {
+    pattern: /(?:^|: )(?:sudo: )?(conda|mamba|poetry|uv|docker|nvidia-smi|nvcc): command not found/,
+    kind: "untested",
+    explain: (m) => ({
+      title: `This machine does not have ${m[1]}`,
+      cause: `The guide expects ${m[1]} to be installed already.`,
+      fix: `Test it on a machine with ${m[1]}, and list it as a requirement in the guide.`,
+    }),
+  },
+  {
+    pattern: /error: externally-managed-environment/,
+    kind: "guide",
+    explain: () => ({
+      title: "Ubuntu 24.04 blocks this install command",
+      cause: "The command installs into the system's own Python. Newer Ubuntu versions refuse that, to protect the system.",
+      fix: "Create a virtual environment first, and install with pip but without sudo.",
+    }),
+  },
+  {
+    pattern: /The 'sklearn' PyPI package is deprecated/,
+    kind: "guide",
+    explain: () => ({
+      title: "The package name sklearn no longer installs",
+      cause: "The sklearn name on PyPI was retired and now stops with an error.",
+      fix: "Replace sklearn with scikit-learn in the requirements.",
+    }),
+  },
+  {
+    pattern: /No module named '(distutils|imp|asyncore|asynchat)(?:\.\w+)*'/,
+    kind: "guide",
+    explain: (m, python) => ({
+      title: `Python ${python} no longer includes ${m[1]}`,
+      cause: `The project uses ${m[1]}, which was removed from Python in version 3.12.`,
+      fix: m[1] === "distutils" ? "Install setuptools first, or state that Python 3.11 is the newest that works." : "State that Python 3.11 is the newest that works.",
+    }),
+  },
+  {
+    pattern: /No module named '?(setuptools|pkg_resources)\b/,
+    kind: "guide",
+    explain: (m, python) => ({
+      title: "The guide needs setuptools but never installs it",
+      cause: `New environments on Python ${python} come without a usable ${m[1]}.`,
+      fix: "Install with pip install . in place of setup.py, or install setuptools first.",
+    }),
+  },
+  {
+    pattern: /No matching distribution found for ([^\s(]+)|Could not find a version that satisfies the requirement ([^\s(]+)/,
+    kind: "guide",
+    explain: (m, python) => ({
+      title: `${m[1] ?? m[2]} is not available for Python ${python}`,
+      cause: "pip found no release of this package that fits this Python version.",
+      fix: "Pin a version that was released for this Python version, or state which versions work.",
+    }),
+  },
+  {
+    pattern: /module 'numpy' has no attribute '(\w+)'|`np\.(\w+)` was removed/,
+    kind: "guide",
+    explain: (m) => ({
+      title: "The code does not work with the current NumPy",
+      cause: `It uses np.${m[1] ?? m[2]}, which newer NumPy versions removed. The guide does not limit the version.`,
+      fix: "Pin an older NumPy in the requirements, or update the code.",
+    }),
+  },
+  {
+    pattern: /(?:AttributeError: module '([\w.]+)' has no attribute|ImportError: cannot import name '[\w.]+' from (?:partially initialized module )?'([\w.]+)')/,
+    kind: "guide",
+    explain: (m) => ({
+      title: `The code does not match the installed ${(m[1] ?? m[2]).split(".")[0]}`,
+      cause: "The code uses something that this version of the package does not have.",
+      fix: `Pin the version of ${(m[1] ?? m[2]).split(".")[0]} that the project was written for.`,
+    }),
+  },
+  {
+    pattern: /(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
+    kind: "guide",
+    explain: (m) => ({
+      title: `The guide never installs ${PIP_NAMES[m[1]] ?? m[1]}`,
+      cause: `The code imports ${m[1]}, but no step before this one installs it.`,
+      fix: `Add pip install ${PIP_NAMES[m[1]] ?? m[1]}, or the project's requirements file, to the guide.`,
+    }),
+  },
+  {
+    pattern: /fatal error: ([\w./-]+): No such file or directory|(?:Failed building wheel|Failed to build) (?:for )?'?([\w-]+)/,
+    kind: "guide",
+    explain: (m) => ({
+      title: m[1] ? `A system library is missing (${m[1]})` : `${m[2]} could not be built`,
+      cause: "pip found no ready-made package for this machine, so it tried to compile one and failed.",
+      fix: "List the system packages to install first, or pin a version that has a ready-made package.",
+    }),
+  },
+  {
+    pattern: /can't open file '([^']+)'|(?:cd|bash|cat|source): ([^:]+): No such file or directory|FileNotFoundError:.*?'([^']+)'/,
+    kind: "guide",
+    explain: (m) => ({
+      title: `${(m[1] ?? m[2] ?? m[3]).split("/").pop()} does not exist`,
+      cause: "The command uses a file or folder that is not there at this point in the guide.",
+      fix: "Correct the path, or add the step that creates the file.",
+    }),
+  },
+  {
+    pattern: /([\w.-]+): command not found/,
+    kind: "guide",
+    explain: (m) => ({
+      title: `The guide never installs ${m[1]}`,
+      cause: `The command uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
+      fix: `Add the step that installs ${m[1]}.`,
+    }),
+  },
+  {
+    pattern: /EOFError: EOF when reading a line/,
+    kind: "untested",
+    explain: () => ({
+      title: "This step waits for someone to type",
+      cause: "The command asks a question, and an automatic test cannot answer it.",
+      fix: "Offer an option that answers the question in the command itself.",
+    }),
+  },
+];
+
+const LOOKS_LIKE_ERROR = /^\s*(?:[\w.]*(?:Error|Exception)\b|error:|ERROR:|fatal:|E: )/;
+export const isErrorLine = (text: string): boolean =>
+  /^\s*(?:ERROR|error|fatal|E): |^(?:[\w.]+\.)?\w*(?:Error|Exception)(?::|$)|^Traceback |command not found$/.test(text);
+
+/** Explains a failed step from its log. */
+export function diagnose(log: LogLine[], python: string): Diagnosis {
+  const output = log.filter((l) => l.level !== "command").map((l) => l.text);
+  for (const rule of RULES) {
+    // The last match is closest to the failure.
+    const text = output.findLast((l) => rule.pattern.test(l));
+    if (text !== undefined) return { kind: rule.kind, ...rule.explain(text.match(rule.pattern)!, python), text: text.trim() };
+  }
+  return {
+    kind: "unknown",
+    title: "This step stopped with an error",
+    cause: "The cause is not one the checker knows yet. The log shows the full error.",
+    fix: "Read the log, then correct the guide or the project.",
+    text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
+  };
+}
+
+/** Adds a diagnosis to the findings, joining machines that hit the same problem. */
+export function addFinding(findings: Finding[], d: Diagnosis, machine: string, step: string): void {
+  const same = findings.find((f) => f.title === d.title && f.evidence.step === step);
+  if (same) {
+    same.machines.push(machine);
+    return;
+  }
+  const { text, ...rest } = d;
+  findings.push({ ...rest, machines: [machine], evidence: { machine, step, text } });
+}

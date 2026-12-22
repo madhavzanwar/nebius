@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Check, Circle, LoaderCircle, Minus, X } from "lucide-react";
+import { Check, Circle, CircleSlash, LoaderCircle, Minus, X } from "lucide-react";
 import type { ComponentProps } from "react";
 import type { StepStatus } from "@/lib/run";
 
@@ -25,6 +25,7 @@ export const statusText: Record<StepStatus, string> = {
   running: "Running",
   passed: "Passed",
   failed: "Failed",
+  untested: "Not tested",
   skipped: "Skipped",
 };
 
@@ -33,10 +34,11 @@ export const statusColor: Record<StepStatus, string> = {
   running: "text-run",
   passed: "text-pass",
   failed: "text-fail",
+  untested: "text-info",
   skipped: "text-faint",
 };
 
-const icons = { waiting: Circle, running: LoaderCircle, passed: Check, failed: X, skipped: Minus };
+const icons = { waiting: Circle, running: LoaderCircle, passed: Check, failed: X, untested: CircleSlash, skipped: Minus };
 
 export function StatusIcon({ status, className }: { status: StepStatus; className?: string }) {
   const Icon = icons[status];

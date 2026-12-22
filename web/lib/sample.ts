@@ -48,6 +48,7 @@ export const sampleReport: RunReport = {
   after,
   findings: [
     {
+      kind: "guide",
       title: "The model never used the GPU",
       cause:
         "The guide installs PyTorch from the CPU-only download page. The demo finishes without an error, but it runs on the CPU of a GPU machine.",
@@ -56,6 +57,7 @@ export const sampleReport: RunReport = {
       evidence: { machine: "py310-gpu", step: "device", text: "expected cuda, but the demo ran on cpu" },
     },
     {
+      kind: "guide",
       title: "PyTorch does not install on Python 3.12",
       cause: "The guide pins torch 1.13.1, which was never released for Python 3.12.",
       fix: "Pin torch 2.2.2, which has downloads for Python 3.10 and 3.12.",

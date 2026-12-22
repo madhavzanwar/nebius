@@ -1,4 +1,4 @@
-import { type Attempt, machineStatus, passCount, type RunPlan } from "@/lib/run";
+import { type Attempt, countStatus, machineStatus, passCount, type RunPlan } from "@/lib/run";
 import { MachineHead, ResultCell } from "./matrix";
 
 /** One row per attempt, one column per machine: the before and after in one look. */
@@ -6,7 +6,7 @@ export function Comparison({ plan, attempts }: { plan: RunPlan; attempts: Attemp
   return (
     <div className="overflow-hidden rounded-box border border-line bg-surface">
       <table className="w-full table-fixed border-collapse text-left">
-        <caption className="sr-only">Result on each machine, before and after the fix</caption>
+        <caption className="sr-only">Result on each machine</caption>
         <colgroup>
           <col className="w-[34%] sm:w-[28%]" />
           {plan.machines.map((m) => (
@@ -41,6 +41,15 @@ export function Comparison({ plan, attempts }: { plan: RunPlan; attempts: Attemp
       </table>
     </div>
   );
+}
+
+/** "The original guide works on 1 of 2 machines", plus what we could not find out. */
+export function resultTitle(plan: RunPlan, attempt: Attempt, guide: "original" | "fixed"): string {
+  const total = plan.machines.length;
+  const untested = countStatus(plan, attempt, "untested");
+  if (untested === total) return `The ${guide} guide could not be tested to the end`;
+  const result = `The ${guide} guide works on ${passCount(plan, attempt)} of ${total} machines`;
+  return untested > 0 ? `${result}, ${untested} not tested` : result;
 }
 
 export const attemptName = (index: number): string => (index === 0 ? "Original guide" : "Fixed guide");

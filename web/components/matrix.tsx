@@ -29,6 +29,7 @@ const resultText: Record<StepStatus, string> = {
   running: "Testing",
   passed: "Works",
   failed: "Broken",
+  untested: "Not tested",
   skipped: "Skipped",
 };
 
@@ -110,7 +111,7 @@ export function Matrix({
         <tbody>
           {plan.steps.map((step) => (
             <tr key={step.id} className="border-t border-line">
-              <th scope="row" className="px-3 py-2 font-normal max-sm:text-caption sm:px-4">
+              <th scope="row" className="px-3 py-2 font-normal wrap-anywhere max-sm:text-caption sm:px-4">
                 {step.name}
               </th>
               {plan.machines.map((machine) => {

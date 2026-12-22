@@ -1,0 +1,121 @@
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { promisify } from "node:util";
+import type { Machine } from "@/lib/run";
+
+const run = promisify(execFile);
+export const LABEL = "gpu-setup-checker";
+
+export interface TestMachine extends Machine {
+  image: string;
+}
+
+export const MACHINES: TestMachine[] = [
+  { id: "py310-cpu", python: "3.10", os: "Ubuntu 22.04", gpu: null, image: `${LABEL}/py310` },
+  { id: "py312-cpu", python: "3.12", os: "Ubuntu 24.04", gpu: null, image: `${LABEL}/py312` },
+];
+
+export class EngineError extends Error {}
+
+export async function checkMachines(): Promise<void> {
+  try {
+    await run("docker", ["image", "inspect", ...MACHINES.map((m) => m.image)], { maxBuffer: 1 << 24 });
+  } catch (error) {
+    const text = String((error as { stderr?: string }).stderr ?? error);
+    throw new EngineError(
+      /No such image/i.test(text)
+        ? "The test machines are not built yet. Run npm run machines, then try again."
+        : "Docker is not running on this server. Start Docker, then try again.",
+    );
+  }
+}
+
+/**
+ * A company network may re-sign HTTPS traffic with its own certificate. TEST_MACHINE_CA is the
+ * path of a CA bundle that the machines should then trust.
+ */
+const extraCa = () => {
+  const path = process.env.TEST_MACHINE_CA;
+  return path && existsSync(path) ? path : null;
+};
+
+const ENV = {
+  DEBIAN_FRONTEND: "noninteractive",
+  MPLBACKEND: "Agg",
+  PIP_DISABLE_PIP_VERSION_CHECK: "1",
+  PIP_PROGRESS_BAR: "off",
+  PYTHONUNBUFFERED: "1",
+  TERM: "dumb",
+};
+
+export type Outcome = "passed" | "failed" | "timeout";
+
+/** One throwaway container. The project's code runs in here and gets no keys and no host files. */
+export class Container {
+  private constructor(private readonly name: string) {}
+
+  static async start(machine: TestMachine): Promise<Container> {
+    const name = `${LABEL}-${randomUUID().slice(0, 12)}`;
+    const ca = extraCa();
+    await run("docker", [
+      "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
+      "--memory", "6g", "--cpus", "2", "--pids-limit", "2048",
+      ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
+      ...(ca ? ["--volume", `${ca}:/usr/local/share/ca-certificates/extra.crt:ro`, "--env", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "--env", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"] : []),
+      // The container removes itself even if this server dies.
+      machine.image, "sleep", "7200",
+    ]);
+    const container = new Container(name);
+    if (ca) {
+      await run("docker", ["exec", "--user", "root", name, "sh", "-c",
+        "cat /usr/local/share/ca-certificates/extra.crt >> /etc/ssl/certs/ca-certificates.crt && printf '[global]\\ncert = /etc/ssl/certs/ca-certificates.crt\\n' > /etc/pip.conf"]);
+    }
+    return container;
+  }
+
+  /**
+   * Runs one command as a user would type it. The folder and exported variables carry over to
+   * the next command, so `cd` and activating an environment work as they do in a terminal.
+   */
+  exec(command: string, limitSeconds: number, onLine: (text: string) => void): Promise<Outcome> {
+    const script = [
+      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > /tmp/.shell-state; exit $code' EXIT`,
+      "[ -f /tmp/.shell-state ] && . /tmp/.shell-state",
+      command,
+    ].join("\n");
+    return new Promise((resolve, reject) => {
+      const started = Date.now();
+      const child = spawn("docker", ["exec", this.name, "timeout", "-k", "5", String(limitSeconds), "bash", "-c", `exec 2>&1\n${script}`], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      // Processes started with sudo can outlive `timeout`, so the whole machine goes instead.
+      const last = setTimeout(() => void this.remove(), (limitSeconds + 20) * 1000);
+      let rest = "";
+      const emit = (raw: string) => {
+        // A progress bar rewrites its line; keep what the user would see at the end.
+        const text = raw.replace(/\r+$/, "").split("\r").pop()!.replace(/\x1b\[[\d;?]*[ -/]*[@-~]/g, "");
+        onLine(text.length > 2000 ? `${text.slice(0, 2000)}…` : text);
+      };
+      const read = (chunk: string) => {
+        const lines = (rest + chunk).split("\n");
+        rest = lines.pop()!.slice(-100_000);
+        lines.forEach(emit);
+      };
+      child.stdout.setEncoding("utf8").on("data", read);
+      child.stderr.setEncoding("utf8").on("data", read);
+      child.on("error", reject);
+      child.on("close", (code) => {
+        clearTimeout(last);
+        if (rest) emit(rest);
+        if (code === 0) resolve("passed");
+        else resolve(Date.now() - started >= limitSeconds * 1000 ? "timeout" : "failed");
+        if (code === 137 && Date.now() - started < limitSeconds * 1000) onLine("Killed");
+      });
+    });
+  }
+
+  async remove(): Promise<void> {
+    await run("docker", ["rm", "--force", this.name]).catch(() => {});
+  }
+}
