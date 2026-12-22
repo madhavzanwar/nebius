@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* Values and rules: ../design.md */
+@theme {
+  --color-*: initial;
+  --color-canvas: #0e0f11;
+  --color-surface: #15171a;
+  --color-raised: #1d2024;
+  --color-inset: #090a0b;
+  --color-line: #272a2f;
+  --color-line-strong: #686f78;
+  --color-ink: #eceef0;
+  --color-muted: #a0a6ad;
+  --color-faint: #858b93;
+  --color-pass: #4cc38a;
+  --color-fail: #ff6b70;
+  --color-run: #f0b429;
+  --color-info: #6cb2ff;
+
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --text-*: initial;
+  --text-caption: 13px;
+  --text-caption--line-height: 18px;
+  --text-code: 13px;
+  --text-code--line-height: 20px;
+  --text-body: 14px;
+  --text-body--line-height: 21px;
+  --text-section: 15px;
+  --text-section--line-height: 22px;
+  --text-field: 16px;
+  --text-field--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-heading-sm: 26px;
+  --text-heading-sm--line-height: 32px;
+  --text-heading: 32px;
+  --text-heading--line-height: 38px;
+
+  --radius-control: 6px;
+  --radius-box: 10px;
+
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: cubic-bezier(0.3, 0.8, 0.6, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+  }
+  body {
+    @apply font-sans text-body text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-info);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-info) 35%, transparent);
+  }
+}
+
+@utility page {
+  width: 100%;
+  max-width: 1168px;
+  margin-inline: auto;
+  padding-inline: 16px;
+  @media (width >= 640px) {
+    padding-inline: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
