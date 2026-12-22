@@ -236,6 +236,13 @@ describe("fixing a guide", () => {
     expect(fixed.after["requirements.txt"]).toBe('numpy==1.24.1; python_version < "3.12"\nnumpy>=1.24.1; python_version >= "3.12" # the model\nnumpy-stl==1.24.1\n');
   });
 
+  it("finds the pin that failed when an older pip builds it with setup.py", () => {
+    expect(why(
+      "Collecting llvmlite==0.32.1", "  Downloading llvmlite-0.32.1.tar.gz (104 kB)", "Collecting gym", "  Downloading gym-0.26.2.tar.gz (721 kB)",
+      "  error: subprocess-exited-with-error", "  × Running setup.py install for llvmlite did not run successfully.", "      FileNotFoundError: [Errno 2] No such file or directory: 'llvm-config'",
+    )).toMatchObject({ rule: "old-pin", subject: "llvmlite==0.32.1" });
+  });
+
   it("does not blame the pin when a system header is missing, or when nothing was pinned", () => {
     expect(why(...failedBuild.split("\n").slice(0, 3), "x.c:3: fatal error: portaudio.h: No such file or directory").rule).toBe("missing-header");
     expect(why(...failedBuild.replace("==1.24.1", "").split("\n")).rule).toBe("removed-module");

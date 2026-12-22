@@ -286,7 +286,9 @@ function oldPin(output: string[], python: string): Diagnosis | null {
   if (at < 0 || output.some((l) => OTHER_BUILD_FAULT.test(l))) return null;
   const same = (a: string, b: string) => a.toLowerCase().replace(/[-_.]+/g, "-") === b.toLowerCase().replace(/[-_.]+/g, "-");
   const source = /(?:Downloading|Using cached) (?:\S*\/)?([\w.-]+?)-(\d[\w.]*?)\.(?:tar\.gz|zip)\b/;
-  const named = output.findLast((l) => /Failed building wheel for/.test(l))?.match(/wheel for ([\w.-]+)/)?.[1];
+  // Older pip versions build with setup.py install.
+  const failed = /Failed building wheel for ([\w.-]+)|Running setup\.py install for ([\w.-]+) did not run/;
+  const named = output.findLast((l) => failed.test(l))?.match(failed)?.slice(1).find(Boolean);
   // Without a name, it is the package that pip had just downloaded.
   const text = output.slice(0, at).findLast((l) => source.test(l) && (!named || same(l.match(source)![1], named)));
   const name = text?.match(source)?.[1];
