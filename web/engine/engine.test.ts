@@ -133,8 +133,11 @@ describe("explaining a failure", () => {
   it("tells a search without an end from an install that is only slow", () => {
     const slow = [{ level: "output" as const, text: "Downloading torch (800 MB)" }];
     expect(diagnoseTimeout(slow, "pip install torch", 30, "3.10")).toMatchObject({ kind: "untested", title: "This step took too long" });
-    const text = "INFO: pip is looking at multiple versions of numba to determine which version is compatible with other requirements. This could take a while.";
-    expect(diagnoseTimeout([{ level: "output", text }, ...slow], "pip install -r requirements.txt", 30, "3.10")).toMatchObject({ kind: "guide", rule: "no-set", text });
+    const text = "INFO: pip is still looking at multiple versions of numba to determine which version is compatible with other requirements. This could take a while.";
+    const trying = { level: "output" as const, text: "  Downloading numba-0.49.0.tar.gz (2 MB)" };
+    expect(diagnoseTimeout([{ level: "output", text }, trying], "pip install -r requirements.txt", 30, "3.10")).toMatchObject({ kind: "guide", rule: "no-set", text });
+    // pip had made its choice, so only the download was slow.
+    expect(diagnoseTimeout([{ level: "output", text }, trying, ...slow], "pip install -r requirements.txt", 30, "3.10").kind).toBe("untested");
   });
 
   it("marks only real error lines", () => {

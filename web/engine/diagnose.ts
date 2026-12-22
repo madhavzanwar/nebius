@@ -328,8 +328,10 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
 
 /** Explains an install that reached the time limit. pip says so itself when it is still searching for versions. */
 export function diagnoseTimeout(log: LogLine[], command: string, minutes: number, python: string): Diagnosis {
-  const searching = log.findLast((l) => /^\s*INFO: (?:pip is looking at multiple versions of|This is taking longer than usual)/.test(l.text));
-  if (!searching)
+  const searching = log.findLast((l) => /^\s*INFO: (?:pip is still looking at multiple versions of|This is taking longer than usual)/.test(l.text));
+  // These lines, without an indent, come after pip has made its choice. From there on it is only slow.
+  const chosen = log.some((l) => /^(?:Downloading|Building wheels for|Installing collected packages)\b/.test(l.text));
+  if (!searching || chosen)
     return { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${minutes} minutes.`, fix: "Test it on a faster machine.", text: command };
   const names = log.flatMap((l) => l.text.match(/looking at multiple versions of ([\w.-]+)/)?.[1] ?? []);
   const tried = [...new Set(names)].filter((n) => n !== "to").slice(-3);
