@@ -10,7 +10,7 @@ import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
 import { type GuideStep, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
-import { askNemotron, nemotronEnabled } from "./nemotron";
+import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
 import { type Run, runs, save } from "./store";
 
@@ -128,22 +128,9 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
-      // Fix every problem of this round at once, then test all of them together.
-      let next = project;
-      for (const p of findings.unique(problems)) {
-        if (p.diagnosis.kind === "untested") continue;
-        let fix = proposeFix(next, p, steps);
-        if (!fix) {
-          const python = MACHINES.find((m) => m.id === p.machine)!.python;
-          const advice = await askNemotron(next, p, steps, python, (guide) => readGuide(guide, run.plan.repo, commit));
-          if (!advice) continue;
-          findings.explain(p, advice);
-          fix = advice.files && { description: advice.fix, files: advice.files };
-        }
-        if (!fix) continue;
-        next = { ...next, files: { ...next.files, ...fix.files } };
-        findings.applied(attempt, p, fix.description);
-      }
+      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) =>
+        askNemotron(now, p, steps, MACHINES.find((m) => m.id === p.machine)!.python, (guide) => readGuide(guide, run.plan.repo, commit)),
+      );
       const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit);
       if (!nextSteps) break;
       emit(run, { type: "fix.started" });
@@ -170,6 +157,41 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
   run.done = true;
   emit(run, { type: "run.finished", best });
   await save(run).catch((error) => console.error("Could not save the run", error));
+}
+
+/** Fixes every problem of one round at once. The rules go first, and the model is asked about the rest. */
+export async function fixRound(
+  project: Project,
+  problems: MachineProblem[],
+  steps: GuideStep[],
+  findings: Findings,
+  attempt: number,
+  ask: (project: Project, problem: MachineProblem) => Promise<Advice | null>,
+): Promise<Project> {
+  let next = project;
+  /** What already happened to a command in this round */
+  const done = new Map<string, string>();
+  for (const p of findings.unique(problems)) {
+    if (p.diagnosis.kind === "untested") continue;
+    let fix = proposeFix(next, p, steps);
+    const shared = done.get(p.command);
+    if (!fix && shared) {
+      // One change can solve two problems of the same command. The next test shows if it did.
+      findings.applied(attempt, p, shared);
+      continue;
+    }
+    if (!fix) {
+      const advice = await ask(next, p);
+      if (!advice) continue;
+      findings.explain(p, advice);
+      fix = advice.files && { description: advice.fix, files: advice.files };
+    }
+    if (!fix) continue;
+    next = { ...next, files: { ...next.files, ...fix.files } };
+    findings.applied(attempt, p, fix.description);
+    done.set(p.command, fix.description);
+  }
+  return next;
 }
 
 /** The first attempt with the most working machines. One that breaks a machine that worked before never counts. */
