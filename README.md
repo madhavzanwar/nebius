@@ -83,3 +83,7 @@ npm run build
 | `web/engine/engine.ts` | Tests, fixes and tests again, then picks the best guide |
 | `web/lib/run.ts` | The events the test engine sends, and how the UI reads them |
 | `web/lib/sample.ts` | The made-up project and scripted run |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
