@@ -55,7 +55,12 @@ const ENV = {
   TERM: "dumb",
 };
 
-export type Outcome = "passed" | "failed" | "timeout";
+/** "downloading" means that even the longest limit was not enough to fetch everything */
+export type Outcome = "passed" | "failed" | "timeout" | "downloading";
+
+/** The progress line of a download that is not complete: from tqdm, the `45% 5MB/s` kind, or the dots of wget. */
+export const isDownloading = (line: string): boolean =>
+  /(^|\s)\d?\d(\.\d+)?%.*\d\s?[kMGT]?i?B\/s/i.test(line) || /^\s*\d+[KMG][\s.]+\d?\d%/.test(line);
 
 /**
  * Files pip already downloaded during one run, shared by its machines so that a retest does not
@@ -108,8 +113,9 @@ export class Container {
   /**
    * Runs one command as a user would type it. The folder and exported variables carry over to
    * the next command, so `cd` and activating an environment work as they do in a terminal.
+   * With a `longest` limit, the time spent on downloads does not count towards the normal one.
    */
-  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string): Promise<Outcome> {
+  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string, longest = limitSeconds): Promise<Outcome> {
     const script = [
       `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > /tmp/.shell-state; exit $code' EXIT`,
       "[ -f /tmp/.shell-state ] && . /tmp/.shell-state",
@@ -117,14 +123,25 @@ export class Container {
     ].join("\n");
     return new Promise((resolve, reject) => {
       const started = Date.now();
-      const child = spawn("docker", ["exec", ...(input === undefined ? [] : ["-i"]), this.name, "timeout", "-k", "5", String(limitSeconds), "bash", "-c", `exec 2>&1\n${script}`], {
+      const child = spawn("docker", ["exec", ...(input === undefined ? [] : ["-i"]), this.name, "timeout", "-k", "5", String(longest), "bash", "-c", `exec 2>&1\n${script}`], {
         stdio: ["pipe", "pipe", "pipe"],
       });
       child.stdin.on("error", () => {});
       child.stdin.end(input);
       // Processes started with sudo can outlive `timeout`, so the whole machine goes instead.
-      const last = setTimeout(() => void this.remove(), (limitSeconds + 20) * 1000);
+      let last = setTimeout(() => void this.remove(), (longest + 20) * 1000);
       let rest = "";
+      let line = "";
+      let stopped = false;
+      let worked = 0;
+      const clock = setInterval(() => {
+        const now = rest.split("\r").findLast((l) => l.trim()) ?? line;
+        if (longest === limitSeconds || stopped || isDownloading(now) || ++worked < limitSeconds) return;
+        stopped = true;
+        clearTimeout(last);
+        last = setTimeout(() => void this.remove(), 20_000);
+        run("docker", ["exec", this.name, "pkill", "-o", "-x", "timeout"]).catch(() => {});
+      }, 1000);
       const emit = (raw: string) => {
         // A progress bar rewrites its line; keep what the user would see at the end.
         const text = raw.replace(/\r+$/, "").split("\r").pop()!.replace(/\x1b\[[\d;?]*[ -/]*[@-~]/g, "");
@@ -133,6 +150,7 @@ export class Container {
       const read = (chunk: string) => {
         const lines = (rest + chunk).split("\n");
         rest = lines.pop()!.slice(-100_000);
+        line = lines.findLast((l) => l.trim()) ?? line;
         lines.forEach(emit);
       };
       child.stdout.setEncoding("utf8").on("data", read);
@@ -140,10 +158,13 @@ export class Container {
       child.on("error", reject);
       child.on("close", (code) => {
         clearTimeout(last);
+        clearInterval(clock);
         if (rest) emit(rest);
+        const outOfTime = Date.now() - started >= longest * 1000;
         if (code === 0) resolve("passed");
-        else resolve(Date.now() - started >= limitSeconds * 1000 ? "timeout" : "failed");
-        if (code === 137 && Date.now() - started < limitSeconds * 1000) onLine("Killed");
+        else if (stopped || (outOfTime && longest === limitSeconds)) resolve("timeout");
+        else resolve(outOfTime ? "downloading" : "failed");
+        if (code === 137 && !stopped && !outOfTime) onLine("Killed");
       });
     });
   }

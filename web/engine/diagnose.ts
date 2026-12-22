@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "other";
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -222,6 +222,7 @@ const RULES: Rule[] = [
   {
     pattern: /error: '(u?int(?:8|16|32|64)_t)' (?:does not name a type|was not declared|has not been declared)/,
     kind: "unknown",
+    name: "old-release",
     explain: (m) => ({
       title: "The C++ code does not build with this compiler",
       cause: `The code uses ${m[1]} without including <cstdint>. Older compilers let that pass, and newer ones do not.`,
@@ -284,10 +285,34 @@ function oldPin(output: string[], python: string): Diagnosis | null {
   };
 }
 
+/** The lines with which wget and curl give up */
+const GAVE_UP = /^(?:Unable to establish SSL connection|Giving up\.|curl: \(\d+\) |wget: unable to |Connecting to .* failed: Connection refused|\S+ \S+ ERROR \d{3}: )/;
+
+/** A script can carry on after wget or curl gave up, so its later errors, or having none, say little. */
+export function failedDownload(log: LogLine[]): Diagnosis | null {
+  const output = log.filter((l) => l.level !== "command").map((l) => l.text);
+  const at = output.findIndex((l) => GAVE_UP.test(l));
+  if (at < 0) return null;
+  const text = output[at].trim();
+  const gone = /\berror:? (?:404|410)\b/i.test(text);
+  const named = /(?:Connecting to|Resolving|resolve host:?|resolve host address|connect to|connection to) ['"‘]?([\w-]+(?:\.[\w-]+)+)/;
+  const host = output.slice(0, at + 1).findLast((l) => named.test(l))?.match(named)![1];
+  return {
+    kind: gone ? "guide" : "untested",
+    rule: "other",
+    title: gone ? "A download no longer exists" : host ? `Could not reach ${host}` : "A download was refused",
+    cause: gone
+      ? `The step downloads a file that ${host ?? "the server"} no longer has.`
+      : "The step downloads something that this test machine could not get. That may be our network and not the guide.",
+    fix: gone ? "Point the step to a place that still has the file." : "Test again from a machine with open internet access.",
+    text,
+  };
+}
+
 export function diagnose(log: LogLine[], python: string): Diagnosis {
   const output = log.filter((l) => l.level !== "command").map((l) => l.text);
-  const old = oldPin(output, python);
-  if (old) return old;
+  const first = oldPin(output, python) ?? failedDownload(log);
+  if (first) return first;
   for (const rule of RULES) {
     // The last match is closest to the failure.
     const text = output.findLast((l) => rule.pattern.test(l));

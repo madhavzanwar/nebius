@@ -2898,7 +2898,9 @@
    "cause": [
     "cstdint|stdint"
    ],
-   "change": null
+   "change": {
+    "README.md": "^\\$ git clone https://github.com/facebookresearch/fastText.git\\n\\$ cd fastText\\n\\$ make$"
+   }
   },
   "log": [
    {

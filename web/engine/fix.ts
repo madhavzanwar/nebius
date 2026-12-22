@@ -153,6 +153,30 @@ function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limi
 }
 
 /**
+ * An old release can stop building while the project's newest code is fine. When the guide also shows
+ * how to clone the project, that way takes the place of downloading and unpacking the release.
+ */
+function cloneInstead(guide: string, problem: Problem, steps: GuideStep[]): { text: string; release: string } | null {
+  const setup = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands);
+  const from = setup.findIndex((c) => /^(wget|curl)\s.*github\.com\/[^/\s]+\/[^/\s]+\/(archive|releases\/download)\//.test(c));
+  const to = setup.findIndex((c, i) => i > from && /^cd\s/.test(c));
+  const failed = setup.indexOf(problem.command);
+  if (from < 0 || to < 0 || failed < to || !setup.slice(from + 1, to).every((c) => /^(unzip|tar)\s/.test(c))) return null;
+  const [, repo, path] = setup[from].match(/github\.com\/([^/\s]+\/[^/\s]+)\/(\S+)/)!;
+
+  const lines = guide.split("\n");
+  const typed = lines.map((l) => l.replace(/^\s*(\$\s+)?/, "").trimEnd());
+  const clone = typed.find((l) => new RegExp(`^git clone https://github\\.com/${escape(repo)}(\\.git)?/?$`, "i").test(l));
+  const old = setup.slice(from, to + 1);
+  const at = typed.findIndex((_, i) => old.every((c, k) => typed[i + k] === c));
+  if (!clone || at < 0) return null;
+  const prefix = lines[at].match(/^\s*(\$\s+)?/)![0];
+  const folder = clone.replace(/(\.git)?\/?$/, "").split("/").pop();
+  lines.splice(at, old.length, prefix + clone, `${prefix}cd ${folder}`);
+  return { text: lines.join("\n"), release: path.split("/").pop()!.replace(/\.(zip|tar\.\w+|tgz)$/, "") };
+}
+
+/**
  * Proposes the smallest change to the guide or dependency lists for one problem, or null when
  * fixed rules cannot tell what to change. Every proposal is tested again before anyone sees it.
  */
@@ -186,6 +210,11 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         changeLines(guide, problem.command, (_, line) => [line.replace(/\bpython-(?=[a-z])/g, "python3-")]),
         "Replaced the Python 2 system packages with the ones for Python 3.",
       );
+    }
+
+    case "old-release": {
+      const changed = cloneInstead(guide, problem, steps);
+      return changed && inGuide(changed.text, `Replaced the download of release ${changed.release} with the git clone that the guide shows elsewhere. That is the project's newest code, not a release.`);
     }
 
     case "sklearn-name": {

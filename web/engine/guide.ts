@@ -6,7 +6,13 @@ export interface GuideStep extends Step {
   commands: string[];
   /** Shown at the top of the log when we did something the guide does not say */
   note?: string;
+  /** What the guide itself says to type on a machine without a GPU, when that differs */
+  withoutGpu?: { commands: string[]; note: string };
 }
+
+/** The steps as a reader with this machine follows them. */
+export const forMachine = (steps: GuideStep[], { gpu }: { gpu: string | null }): GuideStep[] =>
+  steps.map(({ withoutGpu, ...step }) => (gpu || !withoutGpu ? step : { ...step, ...withoutGpu }));
 
 type Kind = "clone" | "cd" | "env" | "install" | "run";
 interface Command {
@@ -14,6 +20,10 @@ interface Command {
   kind: Kind;
   /** Mentioned in a sentence, not shown in a code block */
   inline?: boolean;
+}
+interface RunCommand extends Command {
+  /** The same command as the guide writes it for a CPU */
+  onCpu?: string;
 }
 interface Section {
   heading: string;
@@ -28,6 +38,10 @@ const PROGRAMS =
 const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|path\/to|very_long|\b(data|train|test|input|text|queries)\.txt\b|\bmodel\.bin\b|(^|\s)\.\.\.(\s|$)/;
 /** A comment such as `# ...` leaves nothing for the reader to fill in. */
 const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXAMPLE'", "").replace(/(^|\s)#.*$/gm, ""));
+/** Getting the data ready comes before the demo and is not one itself. */
+const PREPARES = /\b(prepare|preprocess|download)[\w-]*\.(py|sh)\b/;
+/** An option that keeps a command off the GPU */
+const ON_CPU = /(^|\s)(CUDA_VISIBLE_DEVICES=(-1|""|'')?\s|(--?|\+)?(device|accelerator)[=\s]["']?cpu\b|--(no|disable)[-_](cuda|gpu)\b|--(use[-_])?cpu([-_]only)?(\s|$))/;
 const COMPOUND = /^\s*(for|while|if|case)\b|<<-?\s*['"]?\w+/m;
 
 function classify(text: string): Kind {
@@ -164,6 +178,16 @@ function nameOf({ text, kind }: Command): string {
   return `Run ${script ?? text.split(/\s+/).slice(0, 2).join(" ")}`;
 }
 
+/** What a command runs, without its options: `python train.py config.py --lr=1` gives `python train.py config.py`. */
+const target = (text: string) => text.replace(/^([A-Z_]+=\S*\s+)+/, "").match(/^\S+(\s+-m\s+\S+)?(\s+(?!-|device=)\S+)*/)?.[0] ?? "";
+
+/** Many guides show a command for a GPU first and the same one for a CPU further down. */
+function cpuForm({ text }: Command, places: Section[]): string | undefined {
+  const wanted = target(text);
+  if (ON_CPU.test(text) || !wanted.includes(" ")) return undefined;
+  return places.flatMap((s) => s.commands).find((c) => c.kind === "run" && ON_CPU.test(c.text) && target(c.text) === wanted && !hasBlanks(c.text))?.text;
+}
+
 /** The folder `git clone` would create, as the guide's own `cd` expects it. */
 function cloneFolder(command: string | undefined, repo: string): string {
   const [, url, folder] = command?.match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?/) ?? [];
@@ -191,16 +215,18 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
   if (setup.some((c) => c.kind === "install" && !c.inline)) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
-  const run: Command[] = [];
+  const run: RunCommand[] = [];
   let runs = 0;
   for (const command of runSection?.commands ?? []) {
     if (runs === MAX_RUN_COMMANDS) break;
     if (!usable(command) || command.kind === "clone") continue;
     if (runSection === installSection && command.kind !== "run") continue;
-    run.push(command);
-    if (command.kind === "run") runs++;
+    // Already there, as the CPU form of an earlier command.
+    if (run.some((c) => c.onCpu === command.text)) continue;
+    run.push(command.kind === "run" ? { ...command, onCpu: cpuForm(command, [runSection, ...sections]) } : command);
+    if (command.kind === "run" && !PREPARES.test(command.text)) runs++;
   }
-  if (setup.length === 0 && runs === 0) return null;
+  if (setup.length === 0 && run.length === 0) return null;
 
   const folder = cloneFolder(clone?.text, repo);
   // Only the `cd` into the project itself belongs to cloning it.
@@ -243,10 +269,15 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
 
   // A command that only moves around or sets a variable belongs to the step after it.
   let pending: string[] = [];
-  for (const command of [...setup.filter((c) => c.kind !== "env"), ...run]) {
+  for (const command of [...setup.filter((c) => c.kind !== "env"), ...run] as RunCommand[]) {
+    const { onCpu } = command;
+    const withoutGpu = onCpu && {
+      commands: [...pending, onCpu],
+      note: `This machine has no GPU, so this is the command that the guide gives for a CPU. With a GPU it is: ${command.text}`,
+    };
     pending.push(command.text);
     if (command.kind === "cd" || /^(export|mkdir)\b/.test(command.text)) continue;
-    steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending });
+    steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending, ...(withoutGpu && { withoutGpu }) });
     pending = [];
   }
   return steps.map((step, i) => ({ id: `s${i + 1}`, ...step }));
