@@ -17,6 +17,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body>
+        <a
+          href="#content"
+          className="sr-only z-10 rounded-control bg-ink px-3.5 py-2 font-medium text-canvas focus:not-sr-only focus:fixed focus:top-2.5 focus:left-4"
+        >
+          Skip to content
+        </a>
         <div className="border-b border-line">
           <nav aria-label="Main" className="page flex h-14 items-center justify-between gap-4">
             <Link href="/" className="flex items-center gap-2.5 py-2 font-semibold">

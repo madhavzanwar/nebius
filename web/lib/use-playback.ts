@@ -12,10 +12,11 @@ const TICK_MS = 100;
 export function usePlayback(plan: RunPlan, events: RunEvent[], speed: number, startFinished: boolean) {
   const end = events.at(-1)?.t ?? 0;
   const [clock, setClock] = useState(startFinished ? end : 0);
+  const [paused, setPaused] = useState(false);
   const finished = clock >= end;
 
   useEffect(() => {
-    if (finished) return;
+    if (finished || paused) return;
     let last = performance.now();
     const timer = setInterval(() => {
       const now = performance.now();
@@ -24,7 +25,7 @@ export function usePlayback(plan: RunPlan, events: RunEvent[], speed: number, st
       setClock((c) => Math.min(end, c + passed));
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [finished, end, speed]);
+  }, [finished, paused, end, speed]);
 
   const due = useMemo(() => events.findLastIndex((e) => e.t <= clock) + 1, [events, clock]);
   const state = useMemo(
@@ -35,7 +36,12 @@ export function usePlayback(plan: RunPlan, events: RunEvent[], speed: number, st
   return {
     state,
     clock,
+    paused,
+    togglePause: useCallback(() => setPaused((p) => !p), []),
     skip: useCallback(() => setClock(end), [end]),
-    restart: useCallback(() => setClock(0), []),
+    restart: useCallback(() => {
+      setPaused(false);
+      setClock(0);
+    }, []),
   };
 }

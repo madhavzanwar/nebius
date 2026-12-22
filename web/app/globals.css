@@ -61,6 +61,10 @@
   p {
     text-wrap: pretty;
   }
+  a,
+  button {
+    touch-action: manipulation;
+  }
   button:not(:disabled) {
     cursor: pointer;
   }

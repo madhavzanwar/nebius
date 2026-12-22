@@ -9,7 +9,7 @@ import { sampleEvents, samplePlan, sampleReport } from "@/lib/sample";
 export default function Home() {
   const { attempts } = replay(samplePlan, sampleEvents);
   return (
-    <main className="page grid gap-12 py-12 sm:py-[72px]">
+    <main id="content" className="page grid gap-12 py-12 sm:py-[72px]">
       <div className="grid gap-x-16 gap-y-8 lg:grid-cols-2 lg:items-end">
         <div>
           <h1 className="text-heading-sm font-semibold tracking-[-0.025em] sm:text-heading">
@@ -26,7 +26,7 @@ export default function Home() {
       <section aria-labelledby="sample-title" className="grid gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h2 id="sample-title" className="font-mono text-code font-medium break-all">
+            <h2 id="sample-title" translate="no" className="font-mono text-code font-medium break-all">
               {samplePlan.repo}
             </h2>
             <SampleTag />

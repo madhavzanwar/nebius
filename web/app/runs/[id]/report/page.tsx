@@ -20,7 +20,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
   const [before, after] = attempts.map((a) => passCount(plan, a));
 
   return (
-    <main className="page grid gap-12 py-8">
+    <main id="content" className="page grid gap-12 py-8">
       <div className="grid gap-6">
         <RunHeader plan={plan} title={`Working machines went from ${before} to ${after} of ${plan.machines.length}`}>
           <CopyButton text={report.after} label="Copy fixed guide" />
@@ -57,7 +57,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
                       .map((id) => machineName(plan.machines.find((m) => m.id === id)!))
                       .join(" and ")}
                   </p>
-                  <p className="mt-2 rounded-control bg-fail/12 px-3 py-2 font-mono text-code break-words text-fail">
+                  <p translate="no" className="mt-2 rounded-control bg-fail/12 px-3 py-2 font-mono text-code break-words text-fail">
                     {text}
                   </p>
                   <Link

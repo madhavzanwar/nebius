@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowRight, RotateCcw, SkipForward } from "lucide-react";
+import { ArrowRight, Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { type CellRef, defaultCell, machineName, passCount, type RunEvent, type RunPlan, type RunState } from "@/lib/run";
@@ -17,11 +17,11 @@ const SPEED = 12;
 function progress(plan: RunPlan, state: RunState): string {
   const total = plan.machines.length;
   const attempt = state.attempts.length - 1;
-  if (state.phase === "waiting" || attempt < 0) return "Preparing machines";
+  if (state.phase === "waiting" || attempt < 0) return "Preparing machines…";
   const passed = passCount(plan, state.attempts[attempt]);
-  if (state.phase === "fixing") return `The original guide works on ${passed} of ${total} machines. Fixing it`;
+  if (state.phase === "fixing") return `The original guide works on ${passed} of ${total} machines. Fixing it…`;
   if (state.phase === "finished") return `The ${attempt === 0 ? "original" : "fixed"} guide works on ${passed} of ${total} machines`;
-  return `Testing the ${attempt === 0 ? "original" : "fixed"} guide on ${total} fresh machines`;
+  return `Testing the ${attempt === 0 ? "original" : "fixed"} guide on ${total} fresh machines…`;
 }
 
 export function RunScreen({
@@ -31,12 +31,20 @@ export function RunScreen({
 }: {
   plan: RunPlan;
   events: RunEvent[];
-  /** Opens the finished run at one log, for links from the report */
-  open?: CellRef & { attempt: number };
+  /** Opens the finished run at one attempt, and at one log if a cell is given */
+  open?: { attempt: number; cell?: CellRef };
 }) {
-  const { state, clock, skip, restart } = usePlayback(plan, events, SPEED, open !== undefined);
+  const { state, clock, paused, togglePause, skip, restart } = usePlayback(plan, events, SPEED, open !== undefined);
   const [pickedAttempt, setPickedAttempt] = useState<number | null>(open?.attempt ?? null);
-  const [pickedCell, setPickedCell] = useState<CellRef | null>(open ?? null);
+  const [pickedCell, setPickedCell] = useState<CellRef | null>(open?.cell ?? null);
+
+  /** Keeps the choice in the URL, so refreshing or sharing opens the same log. */
+  const pick = (nextAttempt: number | null, nextCell: CellRef | null) => {
+    setPickedAttempt(nextAttempt);
+    setPickedCell(nextCell);
+    const query = nextAttempt === null ? "" : `?${new URLSearchParams({ attempt: String(nextAttempt), ...nextCell })}`;
+    window.history.replaceState(null, "", window.location.pathname + query);
+  };
 
   const index = Math.min(pickedAttempt ?? Infinity, Math.max(0, state.attempts.length - 1));
   const attempt = state.attempts[index];
@@ -45,15 +53,14 @@ export function RunScreen({
   const cell = attempt && (pickedCell ?? defaultCell(plan, attempt));
 
   return (
-    <main className="page grid gap-6 py-8">
+    <main id="content" className="page grid gap-6 py-8">
       <RunHeader plan={plan} title={message}>
         {finished ? (
           <>
             <Button
               variant="quiet"
               onClick={() => {
-                setPickedAttempt(null);
-                setPickedCell(null);
+                pick(null, null);
                 restart();
               }}
             >
@@ -66,10 +73,16 @@ export function RunScreen({
             </Link>
           </>
         ) : (
-          <Button onClick={skip}>
-            <SkipForward aria-hidden />
-            Skip to result
-          </Button>
+          <>
+            <Button variant="quiet" onClick={togglePause}>
+              {paused ? <Play aria-hidden /> : <Pause aria-hidden />}
+              {paused ? "Resume" : "Pause"}
+            </Button>
+            <Button onClick={skip}>
+              <SkipForward aria-hidden />
+              Skip to result
+            </Button>
+          </>
         )}
       </RunHeader>
       <p className="sr-only" role="status">
@@ -88,10 +101,7 @@ export function RunScreen({
                     type="button"
                     aria-pressed={i === index}
                     disabled={!started}
-                    onClick={() => {
-                      setPickedAttempt(i);
-                      setPickedCell(null);
-                    }}
+                    onClick={() => pick(i, null)}
                     className={clsx(
                       "flex h-9 items-center gap-2 rounded-control px-3 font-medium transition-colors pointer-coarse:h-11",
                       i === index ? "bg-raised text-ink" : "text-muted enabled:hover:text-ink disabled:text-faint",
@@ -114,10 +124,7 @@ export function RunScreen({
             caption={`${attemptName(index)}: status of each step on each machine`}
             now={clock}
             selected={cell}
-            onSelect={(ref) => {
-              setPickedAttempt(index);
-              setPickedCell(ref);
-            }}
+            onSelect={(ref) => pick(index, ref)}
           />
 
           <LogViewer

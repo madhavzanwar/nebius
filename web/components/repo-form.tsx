@@ -35,7 +35,7 @@ export function RepoForm() {
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
-          placeholder="github.com/owner/project"
+          placeholder="github.com/owner/project…"
           aria-invalid={invalid}
           aria-describedby="repo-message"
           onChange={() => setMessage(null)}
@@ -52,7 +52,7 @@ export function RepoForm() {
         {invalid && "That is not a GitHub project link. Paste one like github.com/owner/project."}
         {message?.kind === "not-connected" && (
           <>
-            <span className="break-all">{message.repo}</span> is a valid link, but live testing is not connected yet.{" "}
+            <span translate="no" className="break-all">{message.repo}</span> is a valid link, but live testing is not connected yet.{" "}
             <Link href="/runs/sample" className="text-info underline underline-offset-4">
               Watch the sample run
             </Link>

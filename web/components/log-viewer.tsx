@@ -45,6 +45,7 @@ export function LogViewer({ title, machine, cell }: { title: string; machine: st
         tabIndex={0}
         role="group"
         aria-label="Log lines"
+        translate="no"
         onScroll={(e) => {
           const el = e.currentTarget;
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;

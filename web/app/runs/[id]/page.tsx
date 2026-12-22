@@ -9,11 +9,11 @@ export default async function RunPage({ params, searchParams }: PageProps<"/runs
   if ((await params).id !== samplePlan.id) notFound();
 
   const { attempt, machine, step } = await searchParams;
-  const known =
-    (attempt === "0" || attempt === "1") &&
+  const cellIsKnown =
     samplePlan.machines.some((m) => m.id === machine) &&
     samplePlan.steps.some((s) => s.id === step);
-  const open = known ? { attempt: Number(attempt), machine: String(machine), step: String(step) } : undefined;
+  const cell = cellIsKnown ? { machine: String(machine), step: String(step) } : undefined;
+  const open = attempt === "0" || attempt === "1" ? { attempt: Number(attempt), cell } : undefined;
 
   return <RunScreen plan={samplePlan} events={sampleEvents} open={open} />;
 }

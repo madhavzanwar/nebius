@@ -38,6 +38,7 @@ export function GuideDiff({ path, before, after }: { path: string; before: strin
         tabIndex={0}
         role="group"
         aria-label={`Changes to ${path}`}
+        translate="no"
         className="overflow-x-auto bg-inset py-2 font-mono text-code -outline-offset-2 focus-visible:-outline-offset-2"
       >
         <ol className="w-max min-w-full">

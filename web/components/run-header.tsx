@@ -7,7 +7,7 @@ export function RunHeader({ plan, title, children }: { plan: RunPlan; title: str
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-          <span className="font-mono text-code break-all">{plan.repo}</span>
+          <span translate="no" className="font-mono text-code break-all">{plan.repo}</span>
           <span className="font-mono text-code text-faint">{plan.commit}</span>
           {plan.sample && <SampleTag />}
         </p>
