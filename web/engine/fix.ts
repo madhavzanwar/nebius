@@ -1,6 +1,7 @@
 import type { LogLine } from "@/lib/run";
-import type { Diagnosis } from "./diagnose";
+import { type Diagnosis, NUMPY_ALIAS } from "./diagnose";
 import type { GuideStep } from "./guide";
+import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
 export type Files = Record<string, string>;
@@ -20,6 +21,8 @@ export interface Project {
   tree: string[];
   /** Pictures that the guide shows and the repository holds */
   pictures?: Picture[];
+  /** Files that show which Python the project is tested with. A fix never changes them. */
+  evidence?: Files;
 }
 
 export interface Problem {
@@ -28,11 +31,15 @@ export interface Problem {
   /** The command that failed */
   command: string;
   log: LogLine[];
+  /** Pythons where every step worked */
+  worked?: string[];
 }
 
 export interface Fix {
   description: string;
   files: Files;
+  /** Set when the change gives the guide another Python */
+  python?: string;
 }
 
 export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|pyproject\.toml)$/;
@@ -43,7 +50,7 @@ const KNOWN_PACKAGES: Record<string, string> = {
   ...Object.fromEntries(
     ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
-      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv cython").split(" ").map((n) => [n, n]),
+      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
 };
 export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
@@ -100,7 +107,7 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
 /** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
 function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
   const guide = project.files[project.guidePath];
-  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c));
+  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !/ install uv$/.test(c));
   const last = installs.at(-1);
   const pip = last?.match(/^(?:sudo\s+)?(?:python3?\s+-m\s+)?pip3?(?=\s)/)?.[0] ?? "pip";
   const line = make(pip);
@@ -138,7 +145,7 @@ const compare = (a: string, b: string): number => {
 function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string): Fix | null {
   const rule = `numpy<${limit}`;
   const description = pythonBelow
-    ? `Limited NumPy to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such NumPy, so there the project's code has to change.`
+    ? `Limited NumPy to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such NumPy.`
     : `Limited NumPy to versions before ${limit}.`;
   const lists = changeFiles(project.files, (text, path) =>
     isRequirements(path)
@@ -152,11 +159,56 @@ function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limi
   return files && { description, files };
 }
 
+/** Puts a block in front of the paragraph that mentions this command, and may change the command there. */
+function addBlockBeforeSentence(guide: string, command: string, sentence: string, added: string[], changed = command): string | null {
+  const inSentence = `\`${command}\``;
+  if (!guide.includes(inSentence)) return null;
+  const at = guide.lastIndexOf("\n\n", guide.indexOf(inSentence)) + 2;
+  const block = [sentence, "", ...codeBlock(guide, added)].join("\n");
+  return `${guide.slice(0, at)}${block}\n${guide.slice(at).replace(inSentence, () => `\`${changed}\``)}`;
+}
+
+const ENVIRONMENT = ["python3 -m venv .venv", "source .venv/bin/activate"];
+
+/** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
+function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  const { rule, subject, python } = problem.diagnosis;
+  // For a missing version, pip lists which Python it would need.
+  const needs = rule === "no-version" && subject?.includes("==") ? new RegExp(`\\b${escape(subject.split("==")[1])} Requires-Python ([^;]+)`) : null;
+  const range = problem.diagnosis.range ?? (needs ? problem.log.map((l) => l.text.match(needs)?.[1]).find(Boolean) : undefined);
+  if (!range && rule !== "no-set") return null;
+  const commands = steps.flatMap((s) => s.commands);
+  // These install outside the environment or manage Python on their own.
+  if (!python || commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c))) return null;
+  const choice = choosePython({ current: python, range, worked: problem.worked ?? [], files: { ...project.files, ...project.evidence } });
+  if (!choice) return null;
+  const guide = project.files[project.guidePath];
+  const folder = `.venv-py${choice.version.replace(".", "")}`;
+  const added = ["pip install uv", `uv venv --seed --python ${choice.version} ${folder}`, `source ${folder}/bin/activate`];
+  // After the guide's own environment, or in front of its first command.
+  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
+  const first = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
+  const sentence = `Create an environment with Python ${choice.version} first:`;
+  const all = [...ENVIRONMENT, ...added];
+  const text =
+    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
+    (first &&
+      (changeLines(guide, first, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
+        addBlockBeforeSentence(guide, first, sentence, all) ??
+        addBlockBefore(guide, first, sentence, all)));
+  return text ? { description: `Created the environment with Python ${choice.version}, which uv installs. ${choice.reason}`, files: { [project.guidePath]: text }, python: choice.version } : null;
+}
+
 /**
  * Proposes the smallest change to the guide or dependency lists for one problem, or null when
- * fixed rules cannot tell what to change. Every proposal is tested again before anyone sees it.
+ * fixed rules cannot tell what to change. Another Python is the last resort, because it changes
+ * the environment for everyone. Every proposal is tested again before anyone sees it.
  */
 export function proposeFix(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  return smallFix(project, problem, steps) ?? usePython(project, problem, steps);
+}
+
+function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
   const { files, guidePath } = project;
   const { rule, subject } = problem.diagnosis;
   const guide = files[guidePath];
@@ -165,16 +217,10 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
 
   switch (rule) {
     case "managed-python": {
-      const environment = ["python3 -m venv .venv", "source .venv/bin/activate"];
       const plain = (text: string) => text.replace(/\bsudo\s+(-\S+\s+)*/, "").replace(/\s--user\b/, "");
-      let text = changeLines(guide, problem.command, (prefix, line) => [...environment.map((c) => prefix + c), plain(line)]);
-      const inSentence = `\`${problem.command}\``;
-      if (!text && guide.includes(inSentence)) {
-        // The command stands in a sentence, so the block goes before that paragraph.
-        const at = guide.lastIndexOf("\n\n", guide.indexOf(inSentence)) + 2;
-        const block = ["Create a virtual environment first:", "", ...codeBlock(guide, environment)].join("\n");
-        text = `${guide.slice(0, at)}${block}\n${guide.slice(at).replace(inSentence, `\`${plain(problem.command)}\``)}`;
-      }
+      const text =
+        changeLines(guide, problem.command, (prefix, line) => [...ENVIRONMENT.map((c) => prefix + c), plain(line)]) ??
+        addBlockBeforeSentence(guide, problem.command, "Create a virtual environment first:", ENVIRONMENT, plain(problem.command));
       const flag = /\bsudo\b/.test(problem.command) ? "sudo" : /--user\b/.test(problem.command) ? "--user" : null;
       return inGuide(text, `Created a virtual environment first${flag ? `, and removed ${flag} from the install command` : ""}.`);
     }
@@ -265,7 +311,7 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
     }
 
     case "numpy-removed":
-      return /^(float|int|bool|object|str|complex|long|unicode)$/.test(subject ?? "")
+      return NUMPY_ALIAS.test(subject ?? "")
         ? limitNumpy(project, problem, steps, "1.24", "3.12")
         : limitNumpy(project, problem, steps, "2");
     case "numpy-ragged":

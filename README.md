@@ -22,7 +22,7 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 | Setting | Meaning | Default |
 |---|---|---|
 | `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working | 180 |
-| `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested" | 1800 |
+| `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested", unless pip said that it was still searching for versions that fit together. That is a problem of the guide | 1800 |
 | `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
 | `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
@@ -35,6 +35,7 @@ Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to s
 
 1. Fixed rules solve the problems they know with the smallest change. For the rest, Nemotron on Nebius Token Factory reads the log and the guide, explains the cause and may propose a change.
    Its explanation is kept only if it quotes a real line of the log. Its change is tested only if it keeps every step, adds no new web address and installs no unknown package.
+   When the log shows that the project does not run on this Python version, and changing the pins cannot help or did not, the last resort is an environment with another Python. The guide then installs it with [uv](https://github.com/astral-sh/uv), which needs no change to the system. The version comes from evidence, in this order: a Python where the same steps worked, a version the project names (`tox.ini`, CI files, package data, README), the closest version that the error allows. uv offers Python 3.8 and newer.
 2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to four fixes.
 3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch.
 
@@ -56,7 +57,7 @@ cd web
 npm run eval
 ```
 
-It scores two things for each failure: whether the explanation names the real cause, and whether the change is right. In two cases the project's own code must change, so the right answer is no edit. The fixed rules get 21 of 21, but they were written with these failures in view, so that number only shows that the scoring works. Nemotron gets no answers and no rules, so its number is the one that counts.
+It scores two things for each failure: whether the explanation names the real cause, and whether the change is right. In one case the project's own code must change, so the right answer is no edit. The fixed rules get 21 of 21, but they were written with these failures in view, so that number only shows that the scoring works. Nemotron gets no answers and no rules, so its number is the one that counts.
 
 ## Check a change
 
@@ -81,6 +82,7 @@ npm run build
 | `web/engine/machine.ts` | Starts fresh machines and runs commands in them |
 | `web/engine/diagnose.ts` | Explains why a step failed |
 | `web/engine/fix.ts` | Proposes the smallest change that solves a problem |
+| `web/engine/python.ts` | Picks another Python version from evidence |
 | `web/engine/findings.ts` | Tracks which problems are really gone after a fix |
 | `web/engine/engine.ts` | Tests, fixes and tests again, then picks the best guide |
 | `web/lib/run.ts` | The events the test engine sends, and how the UI reads them |

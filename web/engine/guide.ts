@@ -40,6 +40,13 @@ function classify(text: string): Kind {
   return "run";
 }
 
+/** Installs the tool that makes the environment, so it belongs before the environment and not after it. */
+const ENV_TOOL = /^pip3? install (uv|virtualenv)$/;
+
+/** The Python that the guide asks uv for. Null when it uses the one of the machine. */
+export const guidePython = (steps: GuideStep[]): string | null =>
+  steps.flatMap((s) => s.commands).map((c) => c.match(/\buv venv\b.*\s--python[ =](3\.\d+)/)?.[1]).findLast(Boolean) ?? null;
+
 function shellCommands(block: string): string[] {
   let lines = block.replace(/\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
   const prompted = lines.filter((l) => /^\s*\$\s+\S/.test(l));
@@ -188,7 +195,7 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
   const clone = installSection?.commands.find((c) => c.kind === "clone");
   let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && c.kind !== "clone" && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
-  if (setup.some((c) => c.kind === "install" && !c.inline)) setup = setup.filter((c) => !c.inline);
+  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
   const run: Command[] = [];
@@ -230,7 +237,8 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
         },
   ];
 
-  const env = setup.filter((c) => c.kind === "env").map((c) => c.text);
+  const belongsToEnv = (c: Command) => c.kind === "env" || ENV_TOOL.test(c.text);
+  const env = setup.some((c) => c.kind === "env") ? setup.filter(belongsToEnv).map((c) => c.text) : [];
   if (env.length > 0) steps.push({ name: "Create environment", kind: "setup", commands: env });
   // `sudo pip` and `pip --user` install outside environments, so an extra one would hide or refuse them.
   else if (!setup.some((c) => /\bsudo\b.*\bpip3?\b|\bpip3? install\b.*\s--user\b/.test(c.text)))
@@ -243,7 +251,7 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
 
   // A command that only moves around or sets a variable belongs to the step after it.
   let pending: string[] = [];
-  for (const command of [...setup.filter((c) => c.kind !== "env"), ...run]) {
+  for (const command of [...setup.filter((c) => (env.length > 0 ? !belongsToEnv(c) : true)), ...run]) {
     pending.push(command.text);
     if (command.kind === "cd" || /^(export|mkdir)\b/.test(command.text)) continue;
     steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending });

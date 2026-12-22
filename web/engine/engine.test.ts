@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, isErrorLine } from "./diagnose";
+import { diagnose, diagnoseTimeout, isErrorLine } from "./diagnose";
 import { afterCut, fixRound } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
-import { readGuide } from "./guide";
+import { guidePython, readGuide } from "./guide";
+import { choosePython, fits, namedPythons } from "./python";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
 const names = (markdown: string) => read(markdown).map((s) => s.name);
@@ -114,6 +115,9 @@ describe("explaining a failure", () => {
     ["bash: line 3: ffmpeg: command not found", "guide", "The guide never installs ffmpeg"],
     ["ModuleNotFoundError: No module named 'annoy.annoylib'", "unknown", "annoy has no part called annoylib"],
     ["src/args.cc:474:3: error: 'uint64_t' was not declared in this scope", "unknown", "The C++ code does not build with this compiler"],
+    ["cause: error sending request for url (https://github.com/x/cpython-3.8.tar.gz)", "untested", "Could not reach github.com"],
+    ["RuntimeError: Cannot install on Python version 3.12.3; only versions >=3.8,<3.12 are supported.", "guide", "A package does not support Python 3.12"],
+    ["ERROR: Package 'tiny' requires a different Python: 3.12.3 not in '<3.11,>=3.7'", "guide", "A package does not support Python 3.12"],
     ["RuntimeError: shapes do not match", "unknown", "This step stopped with an error"],
   ])("%s", (line, kind, title) => {
     expect(why("Some output", line)).toMatchObject({ kind, title, text: line });
@@ -124,6 +128,13 @@ describe("explaining a failure", () => {
       "HTTPSConnectionPool(host='download.pytorch.org', port=443): Max retries exceeded",
       "ERROR: No matching distribution found for torch",
     ).title).toBe("Could not reach download.pytorch.org");
+  });
+
+  it("tells a search without an end from an install that is only slow", () => {
+    const slow = [{ level: "output" as const, text: "Downloading torch (800 MB)" }];
+    expect(diagnoseTimeout(slow, "pip install torch", 30, "3.10")).toMatchObject({ kind: "untested", title: "This step took too long" });
+    const text = "INFO: pip is looking at multiple versions of numba to determine which version is compatible with other requirements. This could take a while.";
+    expect(diagnoseTimeout([{ level: "output", text }, ...slow], "pip install -r requirements.txt", 30, "3.10")).toMatchObject({ kind: "guide", rule: "no-set", text });
   });
 
   it("marks only real error lines", () => {
@@ -255,6 +266,86 @@ describe("fixing a guide", () => {
 
   it("leaves an unknown error alone", () => {
     expect(fix(block("python3 a.py"), "a.py", "RuntimeError: shapes do not match")).toBeNull();
+  });
+});
+
+describe("choosing another Python", () => {
+  const evidence = (files: Record<string, string>) => ({ current: "3.12", range: "<3.12", worked: [], files });
+
+  it("reads ranges and the versions a project names, but not limits such as 3.6 or newer", () => {
+    expect(["3.7", "3.8", "3.11", "3.12"].filter((v) => fits(v, ">=3.8, <3.12"))).toEqual(["3.8", "3.11"]);
+    expect(namedPythons({ "tox.ini": "[tox]\nenvlist = py36,py38\n" })).toEqual(["3.6", "3.8"]);
+    expect(namedPythons({ ".travis.yml": "python:\n  - \"3.7\"\n  - 3.10\ninstall: x==3.4" })).toEqual(["3.7", "3.10"]);
+    expect(namedPythons({ "README.md": "Tested with Python 3.9.\nIt does not run on Python 3.12.", "environment.yml": "- python=3.7.4" })).toEqual(["3.7", "3.9"]);
+    expect(namedPythons({ "README.md": "Python 3.6+ or Python 3.7 or newer. See version 3.2", "setup.py": "python_requires='>=3.5'" })).toEqual([]);
+  });
+
+  it("prefers a Python that worked, then one the project names, then the closest that fits", () => {
+    const tox = { "tox.ini": "envlist = py36,py38" };
+    expect(choosePython({ ...evidence(tox), worked: ["3.10"] })!.version).toBe("3.10");
+    expect(choosePython(evidence(tox))!.version).toBe("3.8");
+    expect(choosePython(evidence({}))!.version).toBe("3.11");
+    expect(choosePython(evidence({ "setup.py": "    python_requires='>=3.6,<3.10'," }))!.version).toBe("3.9");
+  });
+
+  it("does nothing without evidence that this Python is the problem", () => {
+    expect(choosePython({ ...evidence({}), current: "3.10" })).toBeNull();
+    expect(choosePython({ ...evidence({}), range: undefined })).toBeNull();
+    expect(choosePython({ ...evidence({ "tox.ini": "envlist = py38,py312" }), range: undefined })).toBeNull();
+    expect(choosePython({ ...evidence({ "tox.ini": "envlist = py38" }), range: undefined })!.version).toBe("3.8");
+  });
+
+  const tooNew = "RuntimeError: Cannot install on Python version 3.12.3; only versions >=3.8,<3.12 are supported.";
+  const uv = ["pip install uv", "uv venv --seed --python 3.11 .venv-py311", "source .venv-py311/bin/activate"];
+
+  it("adds it after the environment of the guide, and later steps know the new Python", () => {
+    const fixed = fix(block("$ cd Tiny-Model && python3 -m venv env && source env/bin/activate\n$ pip3 install -r requirements.txt"), "pip3", tooNew)!;
+    expect(fixed.commands).toEqual(["python3 -m venv env", "source env/bin/activate", ...uv, "pip3 install -r requirements.txt"]);
+    expect(guidePython(read(fixed.after["README.md"]))).toBe("3.11");
+    expect(fix(fixed.after["README.md"], "pip3 install -r", tooNew)).toBeNull();
+  });
+
+  it("makes an environment first when the guide has none, and keeps every step", () => {
+    const own = ["python3 -m venv .venv", "source .venv/bin/activate"];
+    expect(fix("## Install\n    $ cd Tiny-Model\n    $ pip install .\n    $ python3 a.py", "pip", tooNew)!.commands).toEqual([...own, ...uv, "pip install .", "python3 a.py"]);
+    const inline = `Do \`pip install tiny\` first.\n\n${block("import tiny", "python")}`;
+    expect(fix(inline, "import tiny", "ModuleNotFoundError: No module named 'imp'")!.commands.slice(0, 6)).toEqual([...own, ...uv, "pip install tiny"]);
+    expect(fix(block("import tiny", "python"), "import tiny", "ModuleNotFoundError: No module named 'imp'")!.commands.slice(0, 5)).toEqual([...own, ...uv]);
+  });
+
+  it("is the last resort, and stays out of installs that go around the environment", () => {
+    const ragged = "ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions.";
+    const guide = `${block("pip install -r requirements.txt")}\n${block("python3 a.py")}`;
+    const first = fix(guide, "a.py", ragged, { "requirements.txt": "numpy\n" })!;
+    expect(first.python).toBeUndefined();
+    expect(fix(guide, "a.py", ragged, { "requirements.txt": first.after["requirements.txt"] })!.python).toBe("3.11");
+    // An error that says nothing about Python never changes it, even when the project names older ones.
+    expect(fix(guide, "a.py", "ModuleNotFoundError: No module named 'some_helper'", { "setup.py": "'Python :: 3.8'," })).toBeNull();
+    expect(fix(block("sudo pip3 install tiny\npython3 a.py"), "a.py", "ModuleNotFoundError: No module named 'imp'")).toBeNull();
+  });
+
+  it("reads from pip which Python a missing version needs", () => {
+    const pip = "ERROR: Ignored the following versions that require a different python version: 1.7.3 Requires-Python >=3.7,<3.11; 1.8.0 Requires-Python >=3.8,<3.11\nERROR: Could not find a version that satisfies the requirement scipy==1.8.0 (from versions: 1.7.0)\nERROR: No matching distribution found for scipy==1.8.0";
+    expect(fix(block("pip install scipy==1.8.0"), "scipy", pip)!.python).toBe("3.10");
+  });
+
+  it("uses the Python of the machine that worked, and leaves the other problems for the next test", async () => {
+    const guide = block("pip install -r requirements.txt\npython3 a.py");
+    const project: Project = { guidePath: "README.md", files: { "README.md": guide, "requirements.txt": "numpy==1.24.1\n" }, tree: [] };
+    const steps = read(guide);
+    const step = steps.at(-2)!;
+    const problem = (text: string, machine: string, python: string) => {
+      const log = text.split("\n").map((line) => ({ level: "error" as const, text: line }));
+      return { diagnosis: diagnose(log, python), step, command: step.commands[0], log, machine };
+    };
+    const ask = vi.fn(async () => null);
+    const one = [problem(tooNew, "py312-cpu", "3.12")];
+    expect((await fixRound(project, one, steps, new Findings(), 0, ask)).files["README.md"]).toContain("--python 3.10 ");
+    const pinned = "Collecting numpy==1.24.1\n  Downloading numpy-1.24.1.tar.gz\nerror: metadata-generation-failed";
+    const both = [problem("ERROR: Package 'x' requires a different Python: 3.10.1 not in '<3.10'", "py310-cpu", "3.10"), problem(pinned, "py312-cpu", "3.12")];
+    const next = await fixRound(project, both, steps, new Findings(), 0, ask);
+    expect(next.files["README.md"]).toContain("--python 3.9 ");
+    expect(next.files["requirements.txt"]).toBe("numpy==1.24.1\n");
   });
 });
 

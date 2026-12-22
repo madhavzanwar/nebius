@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
-import { type GuideStep, readGuide } from "./guide";
+import { type GuideStep, guidePython, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
+import { PYTHON_FILE } from "./python";
 import { type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
@@ -51,11 +52,12 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
         return bytes && mime ? [{ path: file, line, mime, base64: bytes.toString("base64") }] : [];
       }),
     );
-    const paths = [guidePath, ...tree.filter((f) => DEPENDENCY_FILE.test(f))];
+    const read = async (paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)])));
     return {
       commit: (await git("-C", "repo.git", "rev-parse", "HEAD")).trim(),
       guidePath,
-      files: Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)]))),
+      files: await read([guidePath, ...tree.filter((f) => DEPENDENCY_FILE.test(f))]),
+      evidence: await read(tree.filter((f) => PYTHON_FILE.test(f))),
       tree,
       pictures: pictures.flat(),
     };
@@ -129,7 +131,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       if (attempt === MAX_FIXES) break;
 
       const next = await fixRound(project, problems, steps, findings, attempt, (now, p) =>
-        askNemotron(now, p, steps, MACHINES.find((m) => m.id === p.machine)!.python, (guide) => readGuide(guide, run.plan.repo, commit)),
+        askNemotron(now, p, steps, guidePython(steps) ?? MACHINES.find((m) => m.id === p.machine)!.python, (guide) => readGuide(guide, run.plan.repo, commit)),
       );
       const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit);
       if (!nextSteps) break;
@@ -171,9 +173,16 @@ export async function fixRound(
   let next = project;
   /** What already happened to a command in this round */
   const done = new Map<string, string>();
+  const worked = MACHINES.filter((m) => !problems.some((p) => p.machine === m.id)).map((m) => m.python);
+  /** Set when this round changed the Python. The other problems were seen on the old one, so they are tested again first. */
+  let newPython: string | undefined;
   for (const p of findings.unique(problems)) {
     if (p.diagnosis.kind === "untested") continue;
-    let fix = proposeFix(next, p, steps);
+    if (newPython) {
+      findings.applied(attempt, p, newPython);
+      continue;
+    }
+    let fix = proposeFix(next, { ...p, worked }, steps);
     const shared = done.get(p.command);
     if (!fix && shared) {
       // One change can solve two problems of the same command. The next test shows if it did.
@@ -190,6 +199,7 @@ export async function fixRound(
     next = { ...next, files: { ...next.files, ...fix.files } };
     findings.applied(attempt, p, fix.description);
     done.set(p.command, fix.description);
+    if (fix.python) newPython = fix.description;
   }
   return next;
 }
@@ -231,6 +241,7 @@ async function testMachine(
   /** The last demo or training command we stopped before it was done */
   let cutShort: GuideStep | null = null;
   const output: Outcome["output"] = [];
+  const python = guidePython(steps) ?? machine.python;
   try {
     for (const step of steps) {
       const at = { attempt, machine: machine.id, step: step.id };
@@ -261,8 +272,8 @@ async function testMachine(
           }
           const found: Diagnosis =
             outcome === "timeout"
-              ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${limit / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
-              : afterCut(diagnose(log, machine.python), cutShort);
+              ? diagnoseTimeout(log, command, limit / 60, python)
+              : afterCut(diagnose(log, python), cutShort);
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
           return { diagnosis: found, step, command, log, machine: machine.id };
