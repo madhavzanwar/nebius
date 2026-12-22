@@ -42,9 +42,9 @@ const SYSTEM_PACKAGES: Record<string, string> = {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The line of the guide that holds exactly this command, with whatever stands before it. */
+/** The line of the guide that holds exactly this command, alone or joined to others with &&. */
 function findCommand(guide: string, command: string): { index: number; prefix: string } | null {
-  const pattern = new RegExp(`^(\\s*(?:\\$\\s+)?)${escape(command).replace(/ +/g, "\\s+")}\\s*(?:#.*)?$`);
+  const pattern = new RegExp(`^(\\s*(?:\\$\\s+)?)(?:[^#]*\\s&&\\s+)?${escape(command).replace(/ +/g, "\\s+")}\\s*(?:&&\\s.*|#.*)?$`);
   const index = guide.split("\n").findIndex((line) => pattern.test(line));
   return index < 0 ? null : { index, prefix: guide.split("\n")[index].match(pattern)![1] };
 }
@@ -56,6 +56,12 @@ function changeLines(guide: string, command: string, change: (prefix: string, li
   lines.splice(at.index, 1, ...change(at.prefix, lines[at.index]));
   return lines.join("\n");
 }
+
+/** A code block in the markup the guide is written in. */
+const codeBlock = (guide: string, commands: string[]): string[] =>
+  /^\.\. [\w-]+::/m.test(guide)
+    ? [".. code-block:: bash", "", ...commands.map((c) => `  ${c}`), ""]
+    : ["```bash", ...commands, "```", ""];
 
 /** Puts a new block in front of the block that holds this command or Python example. */
 function addBlockBefore(guide: string, command: string, sentence: string, added: string[]): string | null {
@@ -69,7 +75,7 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
   if (index < 0) return null;
   while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
   if (index === 0 && !/^\s*(```|~~~)/.test(lines[0])) return null;
-  lines.splice(index, 0, sentence, "", "```bash", ...added, "```", "");
+  lines.splice(index, 0, sentence, "", ...codeBlock(guide, added));
   return lines.join("\n");
 }
 
@@ -140,15 +146,29 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
     text && text !== guide ? { description, files: { [guidePath]: text } } : null;
 
   switch (rule) {
-    case "managed-python":
+    case "managed-python": {
+      const environment = ["python3 -m venv .venv", "source .venv/bin/activate"];
+      const plain = (text: string) => text.replace(/\bsudo\s+(-\S+\s+)*/, "").replace(/\s--user\b/, "");
+      let text = changeLines(guide, problem.command, (prefix, line) => [...environment.map((c) => prefix + c), plain(line)]);
+      const inSentence = `\`${problem.command}\``;
+      if (!text && guide.includes(inSentence)) {
+        // The command stands in a sentence, so the block goes before that paragraph.
+        const at = guide.lastIndexOf("\n\n", guide.indexOf(inSentence)) + 2;
+        const block = ["Create a virtual environment first:", "", ...codeBlock(guide, environment)].join("\n");
+        text = `${guide.slice(0, at)}${block}\n${guide.slice(at).replace(inSentence, `\`${plain(problem.command)}\``)}`;
+      }
+      const flag = /\bsudo\b/.test(problem.command) ? "sudo" : /--user\b/.test(problem.command) ? "--user" : null;
+      return inGuide(text, `Created a virtual environment first${flag ? `, and removed ${flag} from the install command` : ""}.`);
+    }
+
+    case "apt-package": {
+      // Python 2 packages are gone. The ones for Python 3 have the same names with a 3.
+      if (!/\bpython-[\w-]+/.test(problem.command)) return null;
       return inGuide(
-        changeLines(guide, problem.command, (prefix, line) => [
-          `${prefix}python3 -m venv .venv`,
-          `${prefix}source .venv/bin/activate`,
-          line.replace(/\bsudo\s+(-\S+\s+)*/, ""),
-        ]),
-        "Created a virtual environment first, and removed sudo from the install command.",
+        changeLines(guide, problem.command, (_, line) => [line.replace(/\bpython-(?=[a-z])/g, "python3-")]),
+        "Replaced the Python 2 system packages with the ones for Python 3.",
       );
+    }
 
     case "sklearn-name": {
       const changed = changeFiles(files, (text, path) => {
@@ -222,6 +242,12 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         return inGuide(
           changeLines(guide, problem.command, (_, line) => [line.replace(/\bpython(?=\s)/, "python3")]),
           "Changed python to python3, the name Ubuntu uses.",
+        );
+      // Python makes environments itself, so nothing has to be installed for that.
+      if (subject === "virtualenv")
+        return inGuide(
+          changeLines(guide, problem.command, (_, line) => [line.replace(/\bvirtualenv(\s+(-p|--python)[=\s]\S+)?(?=\s)/, "python3 -m venv")]),
+          "Replaced virtualenv with python3 -m venv, which comes with Python.",
         );
       const system = SYSTEM_PACKAGES[subject!];
       const name = system ?? (rule === "missing-program" ? KNOWN_PACKAGES[subject!] : undefined);

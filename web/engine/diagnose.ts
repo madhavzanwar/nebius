@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "other";
+  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -79,6 +79,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /E: (?:Unable to locate package|Package '?)\s*([\w.+-]+)(?:'? has no installation candidate)?/,
+    kind: "guide",
+    name: "apt-package",
+    explain: (m) => ({
+      title: `Ubuntu no longer has the package ${m[1]}`,
+      cause: "The system package was renamed or removed in current Ubuntu versions.",
+      fix: "Replace it with the current package name.",
+    }),
+  },
+  {
     pattern: /The 'sklearn' PyPI package is deprecated/,
     kind: "guide",
     name: "sklearn-name",
@@ -149,6 +159,15 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /ModuleNotFoundError: No module named '(\w+)\.([\w.]+)'/,
+    kind: "unknown",
+    explain: (m) => ({
+      title: `${m[1]} has no part called ${m[2]}`,
+      cause: `Either ${m[1]} is not installed completely, or this version no longer has that part.`,
+      fix: `Check which version of ${m[1]} the project was written for.`,
+    }),
+  },
+  {
     pattern: /(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
     kind: "guide",
     name: "missing-module",
@@ -176,6 +195,15 @@ const RULES: Rule[] = [
       title: `${(m[1] ?? m[2] ?? m[3]).split("/").pop()} does not exist`,
       cause: "The command uses a file or folder that is not there at this point in the guide.",
       fix: "Correct the path, or add the step that creates the file.",
+    }),
+  },
+  {
+    pattern: /error: '(u?int(?:8|16|32|64)_t)' (?:does not name a type|was not declared|has not been declared)/,
+    kind: "unknown",
+    explain: (m) => ({
+      title: "The C++ code does not build with this compiler",
+      cause: `The code uses ${m[1]} without including <cstdint>. Older compilers let that pass, and newer ones do not.`,
+      fix: "Add #include <cstdint> to the file, or point the guide to a release that has it.",
     }),
   },
   {

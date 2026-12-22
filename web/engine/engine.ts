@@ -171,7 +171,9 @@ async function testMachine(
         for (const command of step.commands) {
           write("command", command);
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;
-          const outcome = await container.exec(command, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+          // Many guides leave out sudo for apt. A reader adds it, so a missing sudo is not a fault.
+          const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
+          const outcome = await container.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
           if (outcome === "passed") continue;
           if (outcome === "timeout" && step.kind === "run") {
             write("success", `Still running without an error after ${limit / 60} minutes, so it was stopped here.`);

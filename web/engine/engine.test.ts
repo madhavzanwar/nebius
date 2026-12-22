@@ -62,6 +62,34 @@ describe("reading a guide", () => {
     expect(clone.commands[0]).toBe("git clone https://github.com/acme/Tiny-Model Tiny-Model");
   });
 
+  it("tests a published package without its source", () => {
+    const guide = `${block("pip install tiny_model")}\n${block("import tiny_model", "python")}`;
+    expect(read(guide)[0].commands).toEqual(["mkdir ~/work", "cd ~/work"]);
+    expect(read(`${guide}\n${block("python train.py")}`)[0].name).toBe("Clone the project");
+  });
+
+  it("splits chained commands and finds the environment among them", () => {
+    const steps = read(block("$ git clone https://github.com/acme/Tiny-Model\n$ cd Tiny-Model && virtualenv env && source env/bin/activate\n$ pip3 install -r requirements.txt"));
+    expect(steps.slice(1).map((s) => s.commands)).toEqual([["virtualenv env", "source env/bin/activate"], ["pip3 install -r requirements.txt"]]);
+    expect(read(block('pip install torch\npython a.py "x && y"')).at(-1)!.commands).toEqual(['python a.py "x && y"']);
+  });
+
+  it("reads a command written as one line of code", () => {
+    expect(names("## Installation\n\n```python setup.py install```\n\n## Usage\n\n```python train.py```\n\nText.").slice(2)).toEqual(["Install the project", "Run train.py"]);
+  });
+
+  it("reads reStructuredText, and adds no environment for a --user install", () => {
+    const rst = "Tiny\n----\n\nInstall\n-------\n\nSimply do ``pip install --user tiny``.\n\nExample\n-------\n\n.. code-block:: python\n\n  import tiny\n  if tiny:\n    print(1)\n\nMore text.";
+    expect(read(rst).slice(1).map((s) => s.commands[0])).toEqual(["pip install --user tiny", "python3 - <<'END_OF_EXAMPLE'\n\nimport tiny\nif tiny:\n  print(1)\n\nEND_OF_EXAMPLE"]);
+  });
+
+  it("builds before running, stays out of folders it did not make, and ignores the other way to install", () => {
+    const guide = `${block("wget https://x.org/v1.zip\nunzip v1.zip\ncd tiny-1.0\nmake")}\nor \`pip install tiny\`\n${block("./tiny train")}`;
+    expect(names(guide).slice(2)).toEqual(["Download files", "Unpack files", "Build the project", "Run ./tiny train"]);
+    expect(read(guide)[0].commands[1]).toBe("cd Tiny-Model");
+    expect(read(guide)[4].commands).toEqual(["cd tiny-1.0", "make"]);
+  });
+
   it("returns null when there is nothing to run", () => {
     expect(readGuide("# Hello\nJust text.", "a/b", "c")).toBeNull();
   });
@@ -82,6 +110,8 @@ describe("explaining a failure", () => {
     ["curl: (6) Could not resolve host: huggingface.co", "untested", "Could not reach huggingface.co"],
     ["bash: line 3: conda: command not found", "untested", "This machine does not have conda"],
     ["bash: line 3: ffmpeg: command not found", "guide", "The guide never installs ffmpeg"],
+    ["ModuleNotFoundError: No module named 'annoy.annoylib'", "unknown", "annoy has no part called annoylib"],
+    ["src/args.cc:474:3: error: 'uint64_t' was not declared in this scope", "unknown", "The C++ code does not build with this compiler"],
     ["RuntimeError: shapes do not match", "unknown", "This step stopped with an error"],
   ])("%s", (line, kind, title) => {
     expect(why("Some output", line)).toMatchObject({ kind, title, text: line });
@@ -141,7 +171,7 @@ describe("fixing a guide", () => {
 
   it("uses the project's own list when the guide forgot it, and adds a block before the example", () => {
     const fixed = fix(`## Start\nTry it:\n\n${block("import tiny", "python")}`, "import tiny", "ModuleNotFoundError: No module named 'regex'", { "requirements.txt": "regex\ntiktoken" })!;
-    expect(fixed.commands.slice(2)).toEqual(["pip install -r requirements.txt", "python - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE"]);
+    expect(fixed.commands.slice(2)).toEqual(["pip install -r requirements.txt", "python3 - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE"]);
   });
 
   it("never installs an unknown name or the project's own folder from PyPI", () => {
@@ -159,6 +189,24 @@ describe("fixing a guide", () => {
     expect(fix(block("python3 a.py"), "a.py", ragged, { "requirements.txt": "scipy\nnumpy\n" })!.after["requirements.txt"]).toBe(
       'scipy\nnumpy<1.24; python_version < "3.12"\nnumpy; python_version >= "3.12"\n',
     );
+  });
+
+  it("fixes an install that stands in a sentence, in the guide's own markup", () => {
+    const rst = "Install\n-------\n\nTo install, do ``pip install --user tiny`` now.\n\nUse\n---\n\n.. code-block:: python\n\n  import tiny\n";
+    const fixed = fix(rst, "--user", "error: externally-managed-environment")!;
+    expect(fixed.commands.slice(0, 3)).toEqual(["python3 -m venv .venv", "source .venv/bin/activate", "pip install tiny"]);
+    expect(fixed.after["README.md"]).toContain(".. code-block:: bash\n\n  python3 -m venv .venv\n  source .venv/bin/activate\n\nTo install, do ``pip install tiny`` now.");
+  });
+
+  it("replaces virtualenv inside a chained line, and leaves the rest of the line alone", () => {
+    const guide = block("$ git clone https://github.com/acme/Tiny-Model\n$ cd Tiny-Model && virtualenv env && source env/bin/activate\n$ pip3 install -r requirements.txt");
+    const fixed = fix(guide, "virtualenv", "bash: line 4: virtualenv: command not found")!;
+    expect(fixed.after["README.md"]).toContain("$ cd Tiny-Model && python3 -m venv env && source env/bin/activate\n");
+  });
+
+  it("moves system packages from Python 2 to Python 3", () => {
+    const fixed = fix(block("apt-get install -y python-setuptools python-pip"), "apt-get", "E: Unable to locate package python-pip")!;
+    expect(fixed.commands.at(-1)).toBe("apt-get install -y python3-setuptools python3-pip");
   });
 
   it("leaves an unknown error alone", () => {
