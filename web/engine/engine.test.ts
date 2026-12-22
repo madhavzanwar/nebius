@@ -386,6 +386,15 @@ describe("reporting problems over several attempts", () => {
     expect(f.report(0).every((x) => x.outcome === "open")).toBe(true);
   });
 
+  it("names every change that a problem needed", () => {
+    const f = new Findings();
+    f.add(0, seen("A", "m1"));
+    f.applied(0, seen("A", "m1"), "Did A.");
+    f.add(1, seen("A", "m1"));
+    f.applied(1, seen("A", "m1"), "Did B.");
+    expect(f.report(2)[0]).toMatchObject({ outcome: "fixed", fix: "Did A. Did B." });
+  });
+
   it("leaves out trouble that a discarded fix caused on a machine that worked", () => {
     const f = new Findings();
     f.add(0, seen("A", "m1"));
