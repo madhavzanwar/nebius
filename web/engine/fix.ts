@@ -238,7 +238,10 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
     }
 
     case "old-pin": {
-      const [name, version] = subject!.split("==");
+      const [name, known] = subject!.split("==");
+      // An import error does not tell the version, but the requirements do.
+      const version = known ?? Object.entries(files).filter(([path]) => isRequirements(path)).map(([, text]) => text.match(new RegExp(`^${escape(name)}[ \\t]*==[ \\t]*([\\w.]+)`, "im"))?.[1]).find(Boolean);
+      if (!version) return null;
       const { python } = problem.diagnosis;
       const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
       // The tested version stays for every Python where it still works.
@@ -257,6 +260,19 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         : limitNumpy(project, problem, steps, "2");
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
+
+    case "missing-file": {
+      // The script is in the project, only in another folder. One place to look leaves no doubt.
+      const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
+      if (!script || !subject!.endsWith(script)) return null;
+      const places = project.tree.filter((p) => p.endsWith(`/${script}`));
+      if (places.length !== 1 || project.tree.includes(script)) return null;
+      const folder = places[0].slice(0, -script.length - 1);
+      return inGuide(
+        changeLines(guide, problem.command, (prefix, line) => [`${prefix}cd ${folder}`, line]),
+        `Added cd ${folder}, the folder that holds ${script}.`,
+      );
+    }
 
     case "missing-program":
     case "missing-header": {

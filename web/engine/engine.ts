@@ -147,6 +147,19 @@ function bestAttempt(run: Run): number {
   return works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
 }
 
+/** A file that is missing because we stopped the command that would have made it is not the guide's fault. */
+export function afterCut(found: Diagnosis, cutShort: { name: string } | null): Diagnosis {
+  if (!cutShort || found.rule !== "missing-file") return found;
+  return {
+    kind: "untested",
+    rule: "other",
+    title: `${found.title.replace(/ does not exist$/, "")} was not ready yet`,
+    cause: `We stopped "${cutShort.name}" early to save time, and this step may need the file it makes at the end.`,
+    fix: "Test it with a longer time limit.",
+    text: found.text,
+  };
+}
+
 type MachineProblem = Problem & { machine: string };
 
 /** Follows the steps on one fresh machine. Returns the problem that stopped it, or null if all steps worked. */
@@ -160,6 +173,8 @@ async function testMachine(
   machine: TestMachine,
 ): Promise<MachineProblem | null> {
   let container: Container | null = null;
+  /** The last demo or training command we stopped before it was done */
+  let cutShort: GuideStep | null = null;
   try {
     for (const step of steps) {
       const at = { attempt, machine: machine.id, step: step.id };
@@ -185,12 +200,13 @@ async function testMachine(
           if (outcome === "passed") continue;
           if (outcome === "timeout" && step.kind === "run") {
             write("success", `Still running without an error after ${limit / 60} minutes, so it was stopped here.`);
+            cutShort = step;
             continue;
           }
           const found: Diagnosis =
             outcome === "timeout"
               ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${limit / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
-              : diagnose(log, machine.python);
+              : afterCut(diagnose(log, machine.python), cutShort);
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
           return { diagnosis: found, step, command, log, machine: machine.id };

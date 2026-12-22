@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, isErrorLine } from "./diagnose";
+import { afterCut } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
@@ -224,6 +225,27 @@ describe("fixing a guide", () => {
   it("does not blame the pin when a system header is missing, or when nothing was pinned", () => {
     expect(why(...failedBuild.split("\n").slice(0, 3), "x.c:3: fatal error: portaudio.h: No such file or directory").rule).toBe("missing-header");
     expect(why(...failedBuild.replace("==1.24.1", "").split("\n")).rule).toBe("removed-module");
+  });
+
+  it("relaxes a pin that installs but cannot be imported", () => {
+    const error = "ImportError: /home/dev/venv/lib/python3.12/site-packages/_regex.cpython-312-x86_64-linux-gnu.so: undefined symbol: PyUnicode_FromUnicode";
+    const fixed = fix(`${block("pip install -r requirements.txt")}\n${block("python3 a.py")}`, "a.py", error, { "requirements.txt": "regex==2017.4.5\n" })!;
+    expect(fixed.after["requirements.txt"]).toBe('regex==2017.4.5; python_version < "3.12"\nregex>=2017.4.5; python_version >= "3.12"\n');
+  });
+
+  it("enters the folder of a script, but only when there is exactly one", () => {
+    const error = "python: can't open file '/home/dev/Tiny-Model/train.py': [Errno 2] No such file or directory";
+    const guide = "## Usage\n\n```python train.py```\n";
+    expect(fix(guide, "train.py", error, {}, ["tiny/train.py"])!.commands.slice(-2)).toEqual(["cd tiny", "python train.py"]);
+    expect(fix(guide, "train.py", error, {}, ["tiny/train.py", "big/train.py"])).toBeNull();
+  });
+
+  it("does not blame the guide for a file that a stopped training run had not saved yet", () => {
+    const missing = why("FileNotFoundError: [Errno 2] No such file or directory: 'names/model.pt'");
+    expect(afterCut(missing, { name: "Run train.py" })).toMatchObject({ kind: "untested", title: "model.pt was not ready yet" });
+    expect(afterCut(missing, null)).toBe(missing);
+    const other = why("RuntimeError: shapes do not match");
+    expect(afterCut(other, { name: "Run train.py" })).toBe(other);
   });
 
   it("moves system packages from Python 2 to Python 3", () => {

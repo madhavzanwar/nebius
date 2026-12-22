@@ -210,6 +210,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /ImportError: \S*\/site-packages\/(?:\S*\/)?_?([A-Za-z]\w*?)\.\S*\.so: undefined symbol/,
+    kind: "guide",
+    name: "old-pin",
+    explain: (m, python) => ({
+      title: `The installed ${m[1]} does not work on Python ${python}`,
+      cause: `This version of ${m[1]} was written for an older Python. It installs, but it stops as soon as it is used.`,
+      fix: `Allow a newer ${m[1]} on Python ${python}.`,
+    }),
+  },
+  {
     pattern: /error: '(u?int(?:8|16|32|64)_t)' (?:does not name a type|was not declared|has not been declared)/,
     kind: "unknown",
     explain: (m) => ({
@@ -283,7 +293,7 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     const text = output.findLast((l) => rule.pattern.test(l));
     if (text === undefined) continue;
     const match = text.match(rule.pattern)!;
-    return { kind: rule.kind, rule: rule.name ?? "other", subject: match.slice(1).find(Boolean), ...rule.explain(match, python), text: text.trim() };
+    return { kind: rule.kind, rule: rule.name ?? "other", subject: match.slice(1).find(Boolean), ...rule.explain(match, python), python, text: text.trim() };
   }
   return {
     kind: "unknown",
