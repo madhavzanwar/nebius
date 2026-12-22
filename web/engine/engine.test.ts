@@ -5,7 +5,7 @@ import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
 import { readGuide } from "./guide";
-import { Container, type Downloads, MACHINES } from "./machine";
+import { Container, Downloads, MACHINES } from "./machine";
 import type { Run } from "./store";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
@@ -322,6 +322,14 @@ describe("a step that needs a file from a command we stopped", () => {
     expect(problem!.diagnosis.kind).toBe("untested");
     expect(machine.execUntil).toHaveBeenCalledTimes(1);
   });
+});
+
+it("gives pip the same downloads with and without sudo, and never those of another run", () => {
+  const folders = (downloads: Downloads) => downloads.mounts.filter((m) => m !== "--volume").map((m) => m.split(":"));
+  const [[dev, devPath], [root, rootPath]] = folders(new Downloads());
+  expect([devPath, rootPath]).toEqual(["/home/dev/.cache/pip", "/root/.cache/pip"]);
+  expect(dev).toBe(root);
+  expect(folders(new Downloads())[0][0]).not.toBe(dev);
 });
 
 describe("reporting problems over several attempts", () => {

@@ -69,16 +69,21 @@ export type Outcome = "passed" | "failed" | "timeout";
  * fetch gigabytes again. Never shared between runs: one project's code could tamper with it.
  */
 export class Downloads {
-  private readonly names = ["dev", "root"].map((user) => `${LABEL}-${randomUUID().slice(0, 12)}-${user}`);
+  private readonly name = `${LABEL}-${randomUUID().slice(0, 12)}-pip`;
 
-  /** pip only uses a cache folder that belongs to its user, so sudo needs its own. */
+  /** One folder for pip with and without sudo, because a fix often takes the sudo away. */
   get mounts(): string[] {
-    const [dev, root] = this.names;
-    return ["--volume", `${dev}:/home/dev/.cache/pip`, "--volume", `${root}:/root/.cache/pip`];
+    return ["--volume", `${this.name}:/home/dev/.cache/pip`, "--volume", `${this.name}:/root/.cache/pip`];
   }
 
+  /**
+   * With sudo, pip wants the folder to belong to root. Without it, being allowed to write is enough.
+   * Another machine may be moving files in there at the same time, so an error here means nothing.
+   */
+  static readonly open = "chown root:root /root/.cache/pip; chmod -R a+rwX /root/.cache/pip 2>/dev/null; true";
+
   async remove(): Promise<void> {
-    await run("docker", ["volume", "rm", "--force", ...this.names]).catch(() => {});
+    await run("docker", ["volume", "rm", "--force", this.name]).catch(() => {});
   }
 }
 
@@ -104,6 +109,7 @@ export class Container {
       machine.image, "sleep", "7200",
     ]);
     const container = new Container(name);
+    await run("docker", ["exec", "--user", "root", name, "sh", "-c", Downloads.open]);
     const index = pipIndex();
     const pipConf = [
       "[global]",
