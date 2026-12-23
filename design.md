@@ -23,7 +23,7 @@ We copy no logo, name, illustration or page layout from these products.
 2. **Colour means status.** Green, red, amber and blue are never decoration.
 3. **Evidence before opinion.** Every failure links to the log line that proves it. Every fix shows the exact lines changed.
 4. **Finished does not mean working.** A model that runs on the CPU of a GPU machine is a failure, and we say so in words.
-5. **Never fake a result.** Sample data is labelled "Sample" on every screen that shows it.
+5. **Never fake a result.** A recorded run is labelled "Recorded run" on every screen that shows it.
 
 ## 3. Colour
 
@@ -123,4 +123,4 @@ Geist Sans for the interface. Geist Mono for anything a developer could paste: c
 - [ ] Checked at 390px and 1280px
 - [ ] Empty, running, failed and passed states all look right
 - [ ] Long repo names and long log lines do not break the layout
-- [ ] Sample data is labelled
+- [ ] Recorded runs are labelled

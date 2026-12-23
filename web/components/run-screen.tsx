@@ -32,7 +32,7 @@ interface ScreenProps {
   open?: { attempt: number; cell?: CellRef };
 }
 
-export function SampleRunScreen({ plan, events, open }: ScreenProps) {
+export function RecordedRunScreen({ plan, events, open }: ScreenProps) {
   const { state, clock, ...playback } = usePlayback(plan, events, SPEED, open !== undefined);
   return <RunView plan={plan} state={state} clock={clock} open={open} playback={playback} />;
 }
@@ -117,29 +117,27 @@ function RunView({
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
             <div role="group" aria-label="Attempt" className="flex gap-1">
-              {(plan.sample ? [0, 1] : state.attempts.map((_, i) => i)).map((i) => {
-                const started = state.attempts[i];
+              {state.attempts.map((started, i) => {
                 return (
                   <button
                     key={i}
                     type="button"
                     aria-pressed={i === index}
-                    disabled={!started}
                     onClick={() => pick(i, null)}
                     className={clsx(
                       "flex h-9 items-center gap-2 rounded-control px-3 font-medium transition-colors pointer-coarse:h-11",
-                      i === index ? "bg-raised text-ink" : "text-muted enabled:hover:text-ink disabled:text-faint",
+                      i === index ? "bg-raised text-ink" : "text-muted hover:text-ink",
                     )}
                   >
                     {attemptName(i, state.attempts.length)}
                     <span className="font-mono text-code font-normal text-muted tabular-nums">
-                      {started ? `${passCount(plan, started)}/${plan.machines.length}` : "–"}
+                      {passCount(plan, started)}/{plan.machines.length}
                     </span>
                   </button>
                 );
               })}
             </div>
-            {!finished && plan.sample && <p className="text-caption text-muted">Scripted sample, {SPEED}× speed</p>}
+            {!finished && playback && <p className="text-caption text-muted">Recorded run, played at {SPEED}× speed</p>}
             {lost && <p className="text-caption text-muted">Connection lost. Reconnecting…</p>}
           </div>
 

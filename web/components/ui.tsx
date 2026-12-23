@@ -51,8 +51,8 @@ export function StatusIcon({ status, className }: { status: StepStatus; classNam
   );
 }
 
-export function SampleTag() {
+export function RecordedTag() {
   return (
-    <span className="rounded-control border border-line-strong px-1.5 text-caption text-muted">Sample</span>
+    <span className="rounded-control border border-line-strong px-1.5 text-caption text-muted">Recorded run</span>
   );
 }

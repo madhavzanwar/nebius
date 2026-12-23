@@ -4,32 +4,40 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { diffLines, toPatch } from "./diff";
+import { example } from "./example";
 import { parseRepo } from "./repo";
-import { defaultCell, formatDuration, passCount, replay } from "./run";
-import { sampleEvents, samplePlan, sampleReport } from "./sample";
+import { defaultCell, EXAMPLE_ID, formatDuration, passCount, replay } from "./run";
 
-describe("sample run", () => {
-  const end = replay(samplePlan, sampleEvents);
+describe("the recorded run on the homepage", () => {
+  const { plan, report, events } = example;
+  const end = replay(plan, events);
 
-  it("goes from one passing machine to all four", () => {
+  it("goes from no working machine to all of them", () => {
     expect(end.phase).toBe("finished");
-    expect(end.attempts.map((a) => passCount(samplePlan, a))).toEqual([1, 4]);
+    expect(plan.id).toBe(EXAMPLE_ID);
+    expect(passCount(plan, end.attempts[0])).toBe(0);
+    expect(passCount(plan, end.attempts[end.best!])).toBe(plan.machines.length);
   });
 
   it("skips later steps on a machine that failed", () => {
-    expect(end.attempts[0]["py312-cpu"].torch.status).toBe("failed");
-    expect(end.attempts[0]["py312-cpu"].demo.status).toBe("skipped");
+    const steps = Object.values(end.attempts[0]["py312-cpu"]).map((c) => c.status);
+    expect(steps).toEqual(["passed", "passed", "failed", "skipped"]);
   });
 
   it("backs every finding with a line that is really in the log", () => {
-    for (const { evidence } of sampleReport.findings) {
-      const log = end.attempts[0][evidence.machine][evidence.step].log;
-      expect(log.map((l) => l.text)).toContain(evidence.text);
+    expect(report.findings.length).toBeGreaterThan(0);
+    for (const { evidence } of report.findings) {
+      const { log } = end.attempts[evidence.attempt][evidence.machine][evidence.step];
+      expect(log.some((l) => l.text.includes(evidence.text))).toBe(true);
     }
   });
 
   it("opens the earliest failure by default", () => {
-    expect(defaultCell(samplePlan, end.attempts[0])).toEqual({ machine: "py312-cpu", step: "torch" });
+    expect(defaultCell(plan, end.attempts[0])).toMatchObject({ step: "s3" });
+  });
+
+  it("shows no address of the computer it was recorded on", () => {
+    expect(JSON.stringify(example).match(/172\.\d+\.|192\.168\.|127\.0\.0\.1|localhost|\/root\//)?.[0]).toBeUndefined();
   });
 });
 
@@ -41,9 +49,9 @@ describe("diff", () => {
   });
 
   const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
-  const { path: guidePath, ...sample } = sampleReport.changes[0];
+  const { path: guidePath, ...change } = example.report.changes[0];
   it.each([
-    ["the sample", sample.before, sample.after],
+    ["the recorded run", change.before, change.after],
     ["two distant changes", `${long}\n`, `first\n${long.replace("line 30\n", "")}\n`],
     ["no newline at the end", long, `${long.replace("line 5", "five")}\nnumpy`],
     ["a newline added at the end", long, `${long}\n`],
