@@ -109,6 +109,22 @@ describe("reading a guide", () => {
     expect(forMachine(read(guide), { gpu: null }).slice(2).flatMap((s) => s.commands)).toEqual(["python train.py --lr=1", "python -m tiny.other --cpu"]);
   });
 
+  it("does not enter the project twice when the guide clones it only after another install", () => {
+    const guide = `# News\n${block("pip install other-tool")}\n# Docs\n${block("git clone https://github.com/acme/tiny-model\ncd tiny-model\npip install -r requirements.txt")}\n${block("python detect.py")}`;
+    const steps = read(guide);
+    expect(steps[0].commands.slice(0, 2)).toEqual([expect.stringMatching(/^git clone \S+tiny-model/i), "cd tiny-model"]);
+    expect(steps.slice(2).flatMap((s) => s.commands)).toEqual(["pip install other-tool", "pip install -r requirements.txt", "python detect.py"]);
+  });
+
+  it("keeps the clone of another repository that the guide needs", () => {
+    const steps = read(block("git clone https://github.com/acme/tiny-model\ncd tiny-model\ngit clone https://github.com/other/helper\npip install -e helper\npython run.py"));
+    expect(steps.slice(2).map((s) => [s.name, ...s.commands])).toEqual([
+      ["Clone helper", "git clone https://github.com/other/helper"],
+      [expect.any(String), "pip install -e helper"],
+      ["Run run.py", "python run.py"],
+    ]);
+  });
+
   it("runs a Python example together with the ones it continues", () => {
     const guide = `${block("pip install tiny-model")}\n${block("from tiny import Model\nm = Model()", "python")}\n${block("# m again\nm.train()", "python")}`;
     const [, second] = read(guide).slice(-2);

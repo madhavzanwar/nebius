@@ -212,6 +212,7 @@ function nameOf({ text, kind }: Command): string {
   }
   if (text.includes("END_OF_EXAMPLE")) return "Run the example code";
   if (/\bpytest\b|\bunittest\b/.test(text)) return "Run the tests";
+  if (kind === "clone") return `Clone ${cloneName(text)}`;
   const script = text.match(/([\w-]+\.(py|sh))\b/)?.[1];
   return `Run ${script ?? text.split(/\s+/).slice(0, 2).join(" ")}`;
 }
@@ -226,10 +227,13 @@ function cpuForm({ text }: Command, places: Section[]): string | undefined {
   return places.flatMap((s) => s.commands).find((c) => c.kind === "run" && ON_CPU.test(c.text) && target(c.text) === wanted && !hasBlanks(c.text))?.text;
 }
 
+const cloneParts = (command: string) => command.match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?/) ?? [];
+/** The name of the repository that `git clone` copies. */
+const cloneName = (command: string) => cloneParts(command)[1]?.replace(/\/+$/, "").split("/").pop()?.replace(/\.git$/, "") ?? "";
+
 /** The folder `git clone` would create, as the guide's own `cd` expects it. */
 function cloneFolder(command: string | undefined, repo: string): string {
-  const [, url, folder] = command?.match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?/) ?? [];
-  const name = folder ?? url?.replace(/\/+$/, "").split("/").pop()?.replace(/\.git$/, "") ?? "";
+  const name = command ? (cloneParts(command)[2] ?? cloneName(command)) : "";
   return /^\w[\w.-]*$/.test(name) ? name : repo.split("/")[1];
 }
 
@@ -278,8 +282,19 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   const installSection = sections.find((s, i) =>
     s.commands.some((c) => c.kind === "clone" || (c.kind === "install" && (!c.inline || runIndex < 0 || i <= runIndex))),
   );
-  let clone = installSection?.commands.find((c) => c.kind === "clone");
-  let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && c.kind !== "clone" && usable(c));
+  // A guide may install something first and clone the project only next to its first command.
+  const clones = [installSection, runSection].flatMap((s) => s?.commands ?? []).filter((c) => c.kind === "clone");
+  const projectName = plainName(repo.split("/")[1]);
+  const ownClone = clones.find((c) => plainName(cloneName(c.text)) === projectName) ?? clones[0];
+  const folder = cloneFolder(ownClone?.text, repo);
+  const isOwnClone = (c: Command) => c.kind === "clone" && [plainName(cloneName(ownClone.text)), projectName].includes(plainName(cloneName(c.text)));
+  /** The project is cloned in the first step already, so the `cd` that belongs to a clone further down would look for a folder inside it. */
+  const entersClone = (c: Command, i: number, all: Command[]) =>
+    c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase() && all.slice(0, i).some(isOwnClone);
+  const stays = (c: Command) => !isOwnClone(c) && !(c.kind === "clone" && hasBlanks(c.text));
+
+  let clone = installSection?.commands.find(isOwnClone);
+  let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && stays(c) && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
   if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
@@ -288,9 +303,8 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
 
   const run: RunCommand[] = [];
   let runs = 0;
-  for (const command of joinExamples((runSection?.commands ?? []).filter(usable))) {
+  for (const command of joinExamples((runSection?.commands ?? []).filter((c, i, all) => usable(c) && stays(c) && !(runSection !== installSection && entersClone(c, i, all))))) {
     if (runs === MAX_RUN_COMMANDS) break;
-    if (command.kind === "clone") continue;
     if (runSection === installSection && command.kind !== "run") continue;
     // Already there, as the CPU form of an earlier command.
     if (run.some((c) => c.onCpu === command.text)) continue;
@@ -314,7 +328,6 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
     setup = setup.filter((c) => !fromSource(c.text) && !/^(cd|wget|curl|unzip|tar|rm|make|cmake)\b/.test(c.text));
   }
 
-  const folder = cloneFolder(clone?.text, repo);
   // Only the `cd` into the project itself belongs to cloning it.
   const entersFolder = setup.findIndex(
     (c) => c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase(),
