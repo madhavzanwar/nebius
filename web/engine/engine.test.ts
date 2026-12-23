@@ -74,6 +74,13 @@ describe("reading a guide", () => {
     expect(withFiles(steps, "acme/Tiny-Model", "abc123", [])!.map((s) => s.kind)).not.toContain("run");
   });
 
+  it("fetches a text file that an example reads only when the project has it", () => {
+    const steps = read(`${block("pip install tiny-model")}\n${block("import tiny\ntiny.train_from_file('news.txt', epochs=1)\ntiny.save('out.txt')", "python")}`);
+    const run = (tree: string[]) => withFiles(steps, "acme/Tiny-Model", "abc123", tree)!.at(-1)!.commands;
+    expect(run(["data/news.txt", "docs/out.txt"])).toEqual(["curl -sSfL -o news.txt https://raw.githubusercontent.com/acme/Tiny-Model/abc123/data/news.txt", expect.stringContaining("train_from_file")]);
+    expect(run([])).toEqual([expect.stringContaining("train_from_file")]);
+  });
+
   it("finds the file with the instructions when the README only points to it", () => {
     expect(linkedGuides("See [here](./DEVELOPERS.md), [who](CONTRIBUTORS.md) and [b](docs/INSTALL.md#x).", ["DEVELOPERS.md", "CONTRIBUTORS.md"])).toEqual(["DEVELOPERS.md"]);
   });

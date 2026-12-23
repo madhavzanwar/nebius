@@ -61,9 +61,14 @@ export const isPart = (code: string): boolean => /^\s*(=>|->|→)/m.test(bare(co
 const INPUT = /\.(?:jpe?g|png|bmp|gif|webp|wav|mp3|flac|ogg|m4a|mp4|avi|pdf|csv|npy)$/i;
 
 /** Files that an example opens as they are named in its code, and not files that it makes. */
+/** Text files may as well be made by the example, so they count only where the code reads them. */
+const TEXT_INPUT = /\.(?:txt|tsv|jsonl?)$/i;
+export const isTextInput = (name: string): boolean => TEXT_INPUT.test(name);
+const READS = /\b\w*(?:file|load|read|open|train)\w*\(\s*(?:\w+\s*=\s*)?$/i;
+
 export function inputFiles(code: string): string[] {
   const text = code.replace(/(^|\s)#.*$/gm, "");
-  const files = [...text.matchAll(/(["'])([\w./-]+)\1/g)].filter(([, , name]) => INPUT.test(name) && !name.startsWith("/")).map((m) => ({ name: m[2], before: text.slice(0, m.index) }));
+  const files = [...text.matchAll(/(["'])([\w./-]+)\1/g)].filter(([, , name], i, all) => (INPUT.test(name) || (isTextInput(name) && READS.test(text.slice(0, all[i].index)))) && !name.startsWith("/")).map((m) => ({ name: m[2], before: text.slice(0, m.index) }));
   const written = files.filter((f) => /\b\w*(?:save|write|dump|to_csv|output|out|render|export)\w*\s*(?:=\s*|\([^()]*)$/i.test(f.before)).map((f) => f.name);
   return [...new Set(files.map((f) => f.name))].filter((name) => !written.includes(name));
 }

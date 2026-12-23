@@ -1,5 +1,5 @@
 import type { Step } from "@/lib/run";
-import { inputFiles, isPart } from "./example";
+import { inputFiles, isTextInput, isPart } from "./example";
 
 /** One command per entry. A Python example from the guide becomes one `python3 -` command. */
 export interface GuideStep extends Step {
@@ -502,7 +502,7 @@ export function withFiles(steps: GuideStep[] | null, repo: string, commit: strin
   const elsewhere = steps.flatMap((s) => s.commands).filter((c) => !EXAMPLE.test(c)).join("\n");
   const kept = steps.flatMap((step) => {
     const code = step.commands.at(-1)!.match(EXAMPLE)?.[1];
-    const files = code ? inputFiles(code).filter((f) => !elsewhere.includes(f.split("/").pop()!) && !(cloned && tree.includes(f.replace(/^\.\//, "")))) : [];
+    const files = code ? inputFiles(code).filter((f) => !elsewhere.includes(f.split("/").pop()!) && !(cloned && tree.includes(f.replace(/^\.\//, ""))) && (!isTextInput(f) || tree.some((t) => t.split("/").pop() === f.split("/").pop()))) : [];
     if (files.length === 0) return [step];
     const found = files.map((f) => tree.filter((t) => t.split("/").pop() === f.split("/").pop()).sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length)[0]);
     if (found.some((f) => !f || !/^[\w./-]+$/.test(f))) return [];
