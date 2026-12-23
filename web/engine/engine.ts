@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, isStale, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { forMachine, type GuideStep, guidePython, packageName, readGuide, withImport } from "./guide";
@@ -331,10 +331,11 @@ export async function testMachine(
               outcome = await follow();
             }
           }
-          if (outcome === "passed") continue;
-          // Without its data, a script that still runs shows nothing.
-          const broken = outcome === "timeout" && step.kind === "run" ? failedDownload(log.slice(from)) : null;
-          if (outcome === "timeout" && step.kind === "run" && !broken) {
+          const works = outcome === "passed" || (outcome === "timeout" && step.kind === "run");
+          // A demo without its data, or one that only prints errors, shows nothing, even when it ends without an error code.
+          const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? hiddenError(log.slice(from), python)) : null;
+          if (outcome === "passed" && !broken) continue;
+          if (works && !broken) {
             write("success", `Still running without an error after ${limit / 60} minutes, not counting downloads, so it was stopped here.`);
             cutShort = { name: step.name, command: typed, state };
             continue;
