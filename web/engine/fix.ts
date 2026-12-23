@@ -1,6 +1,6 @@
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
-import type { GuideStep } from "./guide";
+import { ENV_TOOL, type GuideStep, guidePython } from "./guide";
 import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -58,6 +58,10 @@ const KNOWN_PACKAGES: Record<string, string> = {
   ),
 };
 export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
+/** Names that conda uses for packages that pip knows by another one. Lists made with `conda list` have them. */
+const CONDA_NAMES: Record<string, string> = {
+  pytorch: "torch", "msgpack-python": "msgpack", "matplotlib-base": "matplotlib", "py-opencv": "opencv-python", pytables: "tables", "py-xgboost": "xgboost",
+};
 const SYSTEM_PACKAGES: Record<string, string> = {
   ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
 };
@@ -118,7 +122,7 @@ const LIBRARY_PACKAGES: Record<string, string> = {
 /** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
 function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
   const guide = project.files[project.guidePath];
-  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !/ install uv$/.test(c));
+  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !ENV_TOOL.test(c));
   const last = installs.at(-1);
   const pip = last?.match(/^(?:sudo\s+)?(?:python3?\s+-m\s+)?pip3?(?=\s)/)?.[0] ?? "pip";
   const line = make(pip);
@@ -129,7 +133,10 @@ function addInstall(project: Project, problem: Problem, steps: GuideStep[], make
       : last
         ? changeLines(guide, last, (prefix, old) => [old, prefix + line])
         : null;
-  const result = text ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]);
+  // "Run `pip install tiny`" in a sentence gets the package next to the first one.
+  const more = line.match(/ install ([^-].*)$/)?.[1];
+  const inSentence = last && more && / install [^-]/.test(last) && guide.includes(`\`${last}\``) ? guide.replace(`\`${last}\``, () => `\`${last} ${more}\``) : null;
+  const result = text ?? inSentence ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]);
   return result ? { [project.guidePath]: result } : null;
 }
 
@@ -262,6 +269,42 @@ function addBlockBeforeSentence(guide: string, command: string, sentence: string
 
 const ENVIRONMENT = ["python3 -m venv .venv", "source .venv/bin/activate"];
 
+/** These install outside the environment or manage Python on their own. */
+const ownPython = (steps: GuideStep[]) => steps.some((s) => s.commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c)));
+
+/** Makes the environment with another Python, and may install something in it before everything else. */
+function newEnvironment(project: Project, steps: GuideStep[], version: string, uv: string, first: string[] = []): string | null {
+  const commands = steps.flatMap((s) => s.commands);
+  const guide = project.files[project.guidePath];
+  const folder = `.venv-py${version.replace(".", "")}`;
+  const added = [`pip install ${uv}`, `uv venv --seed --python ${version} ${folder}`, `source ${folder}/bin/activate`, ...first];
+  // After the guide's own environment, or in front of its first command.
+  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
+  const next = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
+  const sentence = `Create an environment with Python ${version} first:`;
+  const all = [...ENVIRONMENT, ...added];
+  return (
+    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
+    (next &&
+      (changeLines(guide, next, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
+        addBlockBeforeSentence(guide, next, sentence, all) ??
+        addBlockBefore(guide, next, sentence, all))) ||
+    null
+  );
+}
+
+/**
+ * TensorFlow 1 came out for Python 3.7 at the latest. Newer versions of uv no longer bring that one along.
+ * Without a limit, pip would add a protobuf that TensorFlow 1 cannot use.
+ */
+function useTensorflow1(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  if (guidePython(steps) || ownPython(steps)) return null;
+  const pinned = Object.entries(project.files).some(([path, text]) => (isRequirements(path) || path === project.guidePath) && /\btensorflow(-gpu)?\s*==\s*1\./.test(text));
+  const packages = `${pinned ? "" : '"tensorflow<2" '}"protobuf<3.21"`;
+  const text = newEnvironment(project, steps, "3.7", '"uv<0.7"', [`pip install ${packages}`]);
+  return text ? { description: `Created the environment with Python 3.7, which uv installs, and installed ${pinned ? "a protobuf that fits TensorFlow 1" : "TensorFlow 1"} there first.`, files: { [project.guidePath]: text }, python: "3.7" } : null;
+}
+
 /** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
 function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
   const { rule, subject, python } = problem.diagnosis;
@@ -269,25 +312,10 @@ function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix 
   const needs = rule === "no-version" && subject?.includes("==") ? new RegExp(`\\b${escape(subject.split("==")[1])} Requires-Python ([^;]+)`) : null;
   const range = problem.diagnosis.range ?? (needs ? problem.log.map((l) => l.text.match(needs)?.[1]).find(Boolean) : undefined);
   if (!range && rule !== "no-set") return null;
-  const commands = steps.flatMap((s) => s.commands);
-  // These install outside the environment or manage Python on their own.
-  if (!python || commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c))) return null;
+  if (!python || ownPython(steps)) return null;
   const choice = choosePython({ current: python, range, worked: problem.worked ?? [], files: { ...project.files, ...project.evidence } });
   if (!choice) return null;
-  const guide = project.files[project.guidePath];
-  const folder = `.venv-py${choice.version.replace(".", "")}`;
-  const added = ["pip install uv", `uv venv --seed --python ${choice.version} ${folder}`, `source ${folder}/bin/activate`];
-  // After the guide's own environment, or in front of its first command.
-  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
-  const first = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
-  const sentence = `Create an environment with Python ${choice.version} first:`;
-  const all = [...ENVIRONMENT, ...added];
-  const text =
-    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
-    (first &&
-      (changeLines(guide, first, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
-        addBlockBeforeSentence(guide, first, sentence, all) ??
-        addBlockBefore(guide, first, sentence, all)));
+  const text = newEnvironment(project, steps, choice.version, "uv");
   return text ? { description: `Created the environment with Python ${choice.version}, which uv installs. ${choice.reason}`, files: { [project.guidePath]: text }, python: choice.version } : null;
 }
 
@@ -348,7 +376,7 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const inList = limitPackage(project, problem, steps, name, limit);
       if (inList && !inList.files[guidePath]) return { ...inList, description: `${inList.description} ${reason}` };
       // Before the other installs, so that pip does not first bring the newest version.
-      const first = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).find((c) => /\bpip3? install\b/.test(c) && !/ install (--upgrade pip|uv|virtualenv)$/.test(c));
+      const first = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).find((c) => /\bpip3? install\b/.test(c) && !ENV_TOOL.test(c) && !/ install --upgrade pip$/.test(c));
       const pip = first?.match(/^.*?\bpip3?(?= install\b)/)?.[0];
       const line = `${pip} install "${name}<${limit}"`;
       if (!first || guide.includes(line)) return null;
@@ -357,6 +385,9 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "numpy-abi":
       return limitNumpy(project, problem, steps, "2");
+
+    case "protobuf":
+      return limitPackage(project, problem, steps, "protobuf", "3.21");
 
     case "apt-package": {
       // Python 2 packages are gone. The ones for Python 3 have the same names with a 3.
@@ -417,7 +448,21 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return added && { description: `Added the missing step pip install ${name}.`, files: added };
     }
 
+    case "tensorflow-1":
+      if (!guidePython(steps)) return useTensorflow1(project, problem, steps);
+      // With the right Python, the pin may still name a release that was never made for it.
+    // falls through
     case "no-version": {
+      if (/^(python$|python[=<>])/.test(subject!) || CONDA_NAMES[subject!.split(/[=<>~!\[]/)[0].toLowerCase()]) {
+        const changed = changeFiles(files, (text, path) =>
+          isRequirements(path)
+            ? text
+                .replace(/^python[ \t]*[=<>~!][^\n]*\n?/gim, "")
+                .replace(/^([\w-]+)(?=[ \t]*([=<>~!;#]|\r?$))/gm, (name) => CONDA_NAMES[name.toLowerCase()] ?? name)
+            : text,
+        );
+        return changed && { description: `Replaced the names that conda uses with the ones that pip knows in ${Object.keys(changed).join(" and ")}.`, files: changed };
+      }
       const pin = subject!.match(/^([\w.-]+)==([\d.]+)$/);
       const offered = problem.log.findLast((l) => /from versions: /.test(l.text))?.text.match(/from versions: ([^)]*)/)?.[1];
       if (!pin || !offered) return null;

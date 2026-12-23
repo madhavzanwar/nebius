@@ -1,8 +1,8 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "no-set" | "other";
+  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -172,6 +172,17 @@ const RULES: Rule[] = [
     }),
   },
   {
+    // Parts of TensorFlow 1 that version 2 no longer has, or a version 1 that this Python cannot install
+    pattern: /module 'tensorflow' has no attribute '(app|placeholder|Session|InteractiveSession|contrib|flags|get_variable|variable_scope|ConfigProto|GPUOptions|global_variables_initializer|set_random_seed|reset_default_graph|get_default_graph|log|layers|logging|gfile|truncated_normal|random_normal|trainable_variables|summary\.FileWriter)'|No module named 'tensorflow\.(contrib|examples)\b|No matching distribution found for (tensorflow(?:-gpu)?==1\.[\d.]+)/,
+    kind: "guide",
+    name: "tensorflow-1",
+    explain: (m, python) => ({
+      title: "The project needs TensorFlow 1",
+      cause: `${m[3] ? `The guide asks for ${m[3]}` : `The code uses tf.${m[1] ?? m[2]}, which TensorFlow 2 no longer has`}. TensorFlow 1 exists only for Python 3.7 and older, and this machine has Python ${python}.`,
+      fix: "Create the environment with Python 3.7, and install TensorFlow 1 there.",
+    }),
+  },
+  {
     pattern: /No matching distribution found for ([^\s(]+)|Could not find a version that satisfies the requirement ([^\s(]+)/,
     kind: "guide",
     name: "no-version",
@@ -233,6 +244,25 @@ const RULES: Rule[] = [
       title: "An installed package does not work with NumPy 2",
       cause: "The package was built for NumPy 1, and pip installed NumPy 2 next to it. The guide does not limit the version.",
       fix: "Install a NumPy version before 2.",
+    }),
+  },
+  {
+    pattern: /SyntaxError: Missing parentheses in call to '(?:print|exec)'/,
+    kind: "guide",
+    explain: () => ({
+      title: "The code is written for Python 2",
+      cause: "It uses commands in a form that Python 3 does not accept. Python 2 ended in 2020, and new systems do not have it.",
+      fix: "Update the code to Python 3, for example with the tool 2to3. A change to the guide cannot solve this.",
+    }),
+  },
+  {
+    pattern: /TypeError: Descriptors cannot (?:not )?be created directly/,
+    kind: "guide",
+    name: "protobuf",
+    explain: () => ({
+      title: "An installed package does not work with the current protobuf",
+      cause: "The package was made for protobuf 3, and pip installed a newer one next to it. The guide does not limit the version.",
+      fix: "Install a protobuf version before 3.21.",
     }),
   },
   {

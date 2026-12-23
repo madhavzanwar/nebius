@@ -8,7 +8,7 @@ import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type
 import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, type GuideStep, guidePython, packageName, readGuide, withImport } from "./guide";
+import { forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
@@ -32,6 +32,12 @@ const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
 /** The longer limit for a second run, when a later step needs a file that the first one had not made yet. */
 const REPEAT_LIMIT = RUN_LIMIT * 5;
 
+/** Files that a README names as the place with its instructions, such as `See [INSTALL.md](docs/INSTALL.md)`. */
+export const linkedGuides = (readme: string, tree: string[]): string[] =>
+  [...new Set([...readme.matchAll(/\]\((?:\.\/)?([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => m[1]))]
+    .filter((f) => tree.includes(f) && /install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!))
+    .slice(0, 5);
+
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
 export async function fetchProject(repo: string, commit?: string): Promise<Project & { commit: string }> {
   const dir = await mkdtemp(path.join(tmpdir(), "guide-"));
@@ -52,9 +58,17 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
     });
     const show = (file: string) => git("-C", "repo.git", "show", `HEAD:${file}`);
     const tree = (await git("-C", "repo.git", "ls-tree", "-r", "--name-only", "HEAD")).split("\n").filter(Boolean);
-    const guidePath = tree.find((f) => /^readme(\.(md|markdown|rst|txt))?$/i.test(f));
+    let guidePath = tree.find((f) => /^readme(\.(md|markdown|rst|txt))?$/i.test(f));
     if (!guidePath) throw new EngineError("This project has no README, so there is no guide to test.");
-    const guide = await show(guidePath);
+    let guide = await show(guidePath);
+    if (guide.length <= MAX_GUIDE && !readGuide(guide, repo, "HEAD"))
+      // Some READMEs only point to the file with the instructions.
+      for (const other of linkedGuides(guide, tree)) {
+        const text = await show(other);
+        if (text.length > MAX_GUIDE || !readGuide(text, repo, "HEAD")) continue;
+        [guidePath, guide] = [other, text];
+        break;
+      }
     if (guide.length > MAX_GUIDE) throw new EngineError(`${guidePath} is too long to read.`);
     const pictures = await Promise.all(
       findPictures(guide, tree, repo).map(async ({ path: file, line }) => {
@@ -140,7 +154,7 @@ async function prepareRun(repo: string): Promise<string> {
 /** Reads a version of the project's guide into steps. */
 function reader(original: Project, repo: string, commit: string): (guide: string) => GuideStep[] | null {
   const pypiName = packageName(original.files);
-  return (guide) => withImport(readGuide(guide, repo, commit, pypiName), repo, original.tree, pypiName);
+  return (guide) => withImport(withFiles(readGuide(guide, repo, commit, pypiName), repo, commit, original.tree), repo, original.tree, pypiName);
 }
 
 const names = (steps: GuideStep[]) => steps.map(({ id, name }) => ({ id, name }));

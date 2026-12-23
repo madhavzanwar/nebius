@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { diffLines } from "@/lib/diff";
-import { afterCut, fixRound, startRun, testMachine } from "./engine";
+import { afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, guidePython, packageName, readGuide, withImport } from "./guide";
+import { forMachine, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
 import { Container, Downloads, isDownloading, MACHINES } from "./machine";
 import { networkRules } from "./network";
 import { findPictures } from "./pictures";
@@ -17,6 +17,61 @@ const names = (markdown: string) => read(markdown).map((s) => s.name);
 const block = (body: string, language = "") => `\`\`\`${language}\n${body}\n\`\`\``;
 
 describe("reading a guide", () => {
+  it("follows the first way to install when the guide offers several", () => {
+    const own = "pip install git+https://github.com/acme/Tiny-Model.git";
+    const setup = (markdown: string) => read(markdown).slice(2).flatMap((s) => s.commands);
+    expect(setup(`${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install -e .")}\n**From GitHub**\n${block(own)}\n**From PyPI**\n${block("pip install tiny-model")}`)).toEqual(["pip install -e ."]);
+    expect(setup(`${block("pip install tensorflow")}\nor\n${block("pip install tensorflow-gpu")}\nThen:\n${block("pip install tiny-model")}`)).toEqual(["pip install tensorflow", "pip install tiny-model"]);
+    expect(setup(block("# With pip:\npip install tiny-model\n\n# or clone this repo:\ngit clone https://github.com/acme/Tiny-Model x\n\n# or use docker:\ndocker run -it tiny", "bash"))).toEqual(["pip install tiny-model"]);
+    const source = "wget https://github.com/acme/Tiny-Model/archive/master.zip\nunzip master.zip\ncd Tiny-Model-master\npip install -r requirements.txt\npython setup.py install";
+    expect(setup(`${block("import tiny\ntiny.go()", "python")}\n# Install\n${block("pip install tiny-model")}\nAlternatively download it:\n${block(source)}`).slice(0, -1)).toEqual(["pip install tiny-model"]);
+  });
+
+  it("follows the section that installs the project, and not a note about a driver before it", () => {
+    const install = (markdown: string) => read(markdown).slice(2).flatMap((s) => s.commands);
+    expect(install(`# Needs\n${block("pip install torch")}\n### GPU\nWith an old driver use \`pip install tool==1\`.\n${block("pip install nvidia-cublas-cu12")}\n# Install\n${block("pip install tiny-model")}`)).toEqual(["pip install torch", "pip install tiny-model"]);
+    expect(install("# Setup\nRun:\n\n    pip install -U tiny-model\n\nTo update it, run:\n\n    pip install --upgrade --no-deps git+https://github.com/acme/Tiny-Model.git\n\n    - a list\n")).toEqual(["pip install -U tiny-model"]);
+    expect(install(".. code:: bash\n\n    conda install tiny-model\n\nor via pip:\n\n.. code:: bash\n\n    pip install tiny-model\n")).toEqual(["pip install tiny-model"]);
+    expect(install(`${block("# Ubuntu\nsudo apt install ffmpeg\n# Arch\nsudo pacman -S ffmpeg\n# Mac\nbrew install ffmpeg", "bash")}`)).toEqual(["sudo apt install ffmpeg"]);
+    expect(install("<pre>pip install -r requirements.txt</pre>")).toEqual(["pip install -r requirements.txt"]);
+  });
+
+  it("keeps a variable with the command that uses it, and stops at a folder nobody can know", () => {
+    expect(read(block('FLAGS="--size 64"\npython a.py $FLAGS')).at(-1)).toMatchObject({ name: "Run a.py", commands: ['FLAGS="--size 64"', "python a.py $FLAGS"] });
+    expect(readGuide(block("$ git clone https://github.com/acme/Tiny-Model\n$ cd Tiny-Model/PATH_TO_PROJECT\n$ python main.py"), "acme/Tiny-Model", "c")).toBeNull();
+  });
+
+  it("reads commands and package lists that are marked as Python", () => {
+    expect(read(`${block("# python==3.9\ntorch==2.2.2\nseaborn", "python")}\n${block("pip install -r requirements.txt", "python")}`).at(-1)!.commands).toEqual(["pip install -r requirements.txt"]);
+  });
+
+  it("goes on to the next sections until something more than a download runs", () => {
+    const guide = `# 0) Data\n${block("python -m spacy download en\npython download.py 124M\npython download.py 355M")}\n# 1) Prepare\n${block("python preprocess.py")}\n# 2) Train\n${block("python train.py")}\n# Extra\n${block("python other.py")}`;
+    expect(read(guide).slice(2).flatMap((s) => s.commands)).toEqual(["python -m spacy download en", "python download.py 124M", "python preprocess.py", "python train.py"]);
+    expect(names(`# 1. Clone\n${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model")}\n# 2. Install\n${block("pip install torch")}\n# 3. Run\n${block("python a.py")}`)).toEqual(["Clone the project", "Create environment", "Install torch", "Run a.py"]);
+  });
+
+  it("uses a command from a sentence only when no block runs something", () => {
+    expect(names("## Examples\nExecute `python -m tiny.model` to run it.").at(-1)).toBe("Run python -m tiny.model");
+    expect(names(`Use \`python old.py\` for more.\n${block("python new.py")}`).slice(2)).toEqual(["Run new.py"]);
+  });
+
+  it("does not blame a guide for an example that shows only a part", () => {
+    expect(names(`${block("pip install tiny-model")}\n${block("from tiny import f\nf(images)", "python")}`)).toEqual(["Start in an empty folder", "Create environment", "Install tiny-model"]);
+  });
+
+  it("takes the picture that an example opens from the project, and skips the example when there is none", () => {
+    const steps = read(`${block("pip install tiny-model")}\n${block("import tiny\ntiny.read('cat.jpg')", "python")}`);
+    const got = withFiles(steps, "acme/Tiny-Model", "abc123", ["docs/old/cat.jpg", "examples/cat.jpg"])!.at(-1)!;
+    expect(got.commands[0]).toBe("curl -sSfL -o cat.jpg https://raw.githubusercontent.com/acme/Tiny-Model/abc123/examples/cat.jpg");
+    expect(got.note).toMatch(/does not say where to get cat\.jpg/);
+    expect(withFiles(steps, "acme/Tiny-Model", "abc123", [])!.map((s) => s.kind)).not.toContain("run");
+  });
+
+  it("finds the file with the instructions when the README only points to it", () => {
+    expect(linkedGuides("See [here](./DEVELOPERS.md), [who](CONTRIBUTORS.md) and [b](docs/INSTALL.md#x).", ["DEVELOPERS.md", "CONTRIBUTORS.md"])).toEqual(["DEVELOPERS.md"]);
+  });
+
   it("follows indented commands and ignores a table of contents", () => {
     const guide = "# X\n    + [Install](#install)\n## Installation\n    $ git clone https://github.com/acme/Tiny-Model\n    $ cd Tiny-Model/\n    $ sudo pip3 install -r requirements.txt\n### Demo\n    $ python demo.py\n    Accuracy: 0.98";
     expect(names(guide)).toEqual(["Clone the project", "Install requirements", "Run demo.py"]);
@@ -184,6 +239,8 @@ describe("explaining a failure", () => {
     ["ERROR: No matching distribution found for torch==1.13.1", "guide", "torch==1.13.1 is not available for Python 3.12"],
     ["AttributeError: module 'numpy' has no attribute 'float'", "guide", "The code does not work with the current NumPy"],
     ["ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 2 dimensions.", "guide", "The code does not work with the current NumPy"],
+    ["SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?", "guide", "The code is written for Python 2"],
+    ["TypeError: Descriptors cannot be created directly.", "guide", "An installed package does not work with the current protobuf"],
     ["AssertionError: Torch not compiled with CUDA enabled", "untested", "This step needs a GPU"],
     ["curl: (6) Could not resolve host: huggingface.co", "untested", "Could not reach huggingface.co"],
     ["bash: line 3: conda: command not found", "untested", "This machine does not have conda"],
@@ -352,6 +409,36 @@ describe("fixing a guide", () => {
     const fixed = fix(rst, "--user", "error: externally-managed-environment")!;
     expect(fixed.commands.slice(0, 3)).toEqual(["python3 -m venv .venv", "source .venv/bin/activate", "pip install tiny"]);
     expect(fixed.after["README.md"]).toContain(".. code-block:: bash\n\n  python3 -m venv .venv\n  source .venv/bin/activate\n\nTo install, do ``pip install tiny`` now.");
+  });
+
+  it("gives a TensorFlow 1 project the last Python that has it", () => {
+    const log = "AttributeError: module 'tensorflow' has no attribute 'app'";
+    const guide = `${block("git clone https://github.com/acme/Tiny-Model\npip install .")}\n${block("python train.py")}`;
+    expect(diagnose([{ level: "error", text: log }], "3.12")).toMatchObject({ rule: "tensorflow-1", title: "The project needs TensorFlow 1", cause: expect.stringContaining("tf.app") });
+    const once = fix(guide, "python train.py", log);
+    const added = ["python3 -m venv .venv", "source .venv/bin/activate", 'pip install "uv<0.7"', "uv venv --seed --python 3.7 .venv-py37", "source .venv-py37/bin/activate"];
+    expect(read(once!.after["README.md"]).slice(1, 3).flatMap((s) => s.commands)).toEqual([...added, 'pip install "tensorflow<2" "protobuf<3.21"']);
+    // Nothing more to change when it already has that Python.
+    expect(fix(once!.after["README.md"], "python train.py", log)).toBeNull();
+    const pinned = fix(`${block("pip install tensorflow==1.12.0")}\n${block("python train.py")}`, "pip install tensorflow==1.12.0", "ERROR: No matching distribution found for tensorflow==1.12.0");
+    expect(pinned!.after["README.md"]).toContain('pip install "protobuf<3.21"\npip install tensorflow==1.12.0');
+  });
+
+  it("translates the package names of conda in a list for pip", () => {
+    const files = { "requirements.txt": "dill==0.3.3\nmsgpack-numpy==0.4\nmsgpack-python==1.0.2\npython==3.6.12\npytorch==1.3.1\n" };
+    const text = "ERROR: No matching distribution found for msgpack-python==1.0.2";
+    const guide = block("pip install -r requirements.txt");
+    const problem: Problem = { diagnosis: diagnose([{ level: "error", text }], "3.10"), step: read(guide).at(-1)!, command: "pip install -r requirements.txt", log: [{ level: "error", text }] };
+    expect(proposeFix({ guidePath: "README.md", files: { "README.md": guide, ...files }, tree: [] }, problem, read(guide))!.files).toEqual({ "requirements.txt": "dill==0.3.3\nmsgpack-numpy==0.4\nmsgpack==1.0.2\ntorch==1.3.1\n" });
+  });
+
+  it("adds a package to an install that stands in a sentence", () => {
+    const guide = "To get it, run `pip install tiny-model` (python 3.5+).";
+    const steps = withImport(read(guide), "acme/Tiny-Model", ["tiny_model/__init__.py"])!;
+    const problem: Problem = { diagnosis: diagnose([{ level: "error", text: "ModuleNotFoundError: No module named 'pkg_resources'" }], "3.12"), step: steps.at(-1)!, command: steps.at(-1)!.commands[0], log: [] };
+    const fixed = proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [] }, problem, steps)!.files["README.md"];
+    expect(fixed).toBe('To get it, run `pip install tiny-model "setuptools<81"` (python 3.5+).');
+    expect(names(fixed)).toEqual(names(guide).with(2, "Install tiny-model and 1 more"));
   });
 
   it("replaces virtualenv inside a chained line, and leaves the rest of the line alone", () => {
