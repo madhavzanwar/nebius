@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, isErrorLine } from "./diagnose";
+import { diagnose, failedDownload, isErrorLine } from "./diagnose";
 import { afterCut, fixRound, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
-import { readGuide } from "./guide";
-import { Container, Downloads, MACHINES } from "./machine";
+import { forMachine, readGuide } from "./guide";
+import { Container, Downloads, isDownloading, MACHINES } from "./machine";
 import type { Run } from "./store";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
@@ -94,6 +94,20 @@ describe("reading a guide", () => {
     expect(read(guide)[4].commands).toEqual(["cd tiny-1.0", "make"]);
   });
 
+  it("uses the guide's own CPU commands on a machine without a GPU, and says so", () => {
+    const guide = ["python data/prepare.py", "python train.py small.py", "python sample.py --out=x", "python train.py big.py --device=cpu", "python train.py small.py --device=cpu --steps=9", "python sample.py --out=x --device=cpu"].map((c) => block(c)).join("\nor:\n");
+    const commands = (gpu: string | null) => forMachine(read(guide), { gpu }).slice(2).flatMap((s) => s.commands);
+    expect(commands("L40S")).toEqual(["python data/prepare.py", "python train.py small.py", "python sample.py --out=x"]);
+    expect(commands(null)).toEqual(["python data/prepare.py", "python train.py small.py --device=cpu --steps=9", "python sample.py --out=x --device=cpu"]);
+    expect(forMachine(read(guide), { gpu: null })[3].note).toContain("With a GPU it is: python train.py small.py");
+    expect(forMachine(read(guide), { gpu: "L40S" })[3].note).toBeUndefined();
+  });
+
+  it("changes no command that the guide does not also show for a CPU", () => {
+    const guide = block("python train.py --lr=1\npython -m tiny.other --cpu\npython eval.py --device cpu");
+    expect(forMachine(read(guide), { gpu: null }).slice(2).flatMap((s) => s.commands)).toEqual(["python train.py --lr=1", "python -m tiny.other --cpu"]);
+  });
+
   it("returns null when there is nothing to run", () => {
     expect(readGuide("# Hello\nJust text.", "a/b", "c")).toBeNull();
   });
@@ -126,6 +140,19 @@ describe("explaining a failure", () => {
       "HTTPSConnectionPool(host='download.pytorch.org', port=443): Max retries exceeded",
       "ERROR: No matching distribution found for torch",
     ).title).toBe("Could not reach download.pytorch.org");
+  });
+
+  it("notices a download that a script went on without", () => {
+    const log = (...lines: string[]) => lines.map((text) => ({ level: "output" as const, text }));
+    const refused = log("Connecting to data.example.org (data.example.org)|1.2.3.4|:443... connected.", "Unable to establish SSL connection.", "Epoch 1");
+    expect(failedDownload(refused)).toMatchObject({ kind: "untested", title: "Could not reach data.example.org", text: "Unable to establish SSL connection." });
+    expect(failedDownload(log("2026-12-22 18:06:09 ERROR 404: Not Found."))).toMatchObject({ kind: "guide", title: "A download no longer exists" });
+    expect(failedDownload(log("Saving to: 'data.zip'", "Epoch 1, error 0.4"))).toBeNull();
+  });
+
+  it("tells a download in progress from training and from a complete download", () => {
+    const lines = ["Fetching model:  45%|####5     | 224M/498M [00:50<01:00, 4.51Mb/s]", " 315000K .......... .......... .......... 98% 5.10M 1s", "Fetching model: 100%|##########| 498M/498M [01:50<00:00, 4.51Mb/s]", "vocab.bpe: 457kb [00:00, 3.86Mb/s]", " 45%|####5     | 45/100 [00:50<01:00, 1.1it/s]", "Epoch 1: 45% done"];
+    expect(lines.map(isDownloading)).toEqual([true, true, false, false, false, false]);
   });
 
   it("marks only real error lines", () => {
@@ -255,6 +282,17 @@ describe("fixing a guide", () => {
   it("moves system packages from Python 2 to Python 3", () => {
     const fixed = fix(block("apt-get install -y python-setuptools python-pip"), "apt-get", "E: Unable to locate package python-pip")!;
     expect(fixed.commands.at(-1)).toBe("apt-get install -y python3-setuptools python3-pip");
+  });
+
+  it("builds from the clone that the guide also shows when an old release does not compile", () => {
+    const release = "$ wget https://github.com/acme/Tiny-Model/archive/v0.9.zip\n$ unzip v0.9.zip\n$ cd Tiny-Model-0.9\n$ make";
+    const other = "$ git clone https://github.com/acme/Tiny-Model.git\n$ cd Tiny-Model\n$ pip install .";
+    const error = "src/a.cc:4:3: error: 'uint64_t' does not name a type";
+    const fixed = fix(`## Build\n${block(release)}\n## Python\n${block(other)}`, "make", error)!;
+    expect(fixed.after["README.md"]).toBe(`## Build\n${block("$ git clone https://github.com/acme/Tiny-Model.git\n$ cd Tiny-Model\n$ make")}\n## Python\n${block(other)}`);
+    expect(fixed.commands.at(-1)).toBe("make");
+    expect(fix(block(release), "make", error)).toBeNull();
+    expect(fix(`${block(release)}\n${block(other.replace("acme", "someone"))}`, "make", error)).toBeNull();
   });
 
   it("leaves an unknown error alone", () => {

@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, failedDownload, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
-import { type GuideStep, readGuide } from "./guide";
+import { forMachine, type GuideStep, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
@@ -118,27 +118,26 @@ function emit(run: Run, event: Unstamped): void {
 async function testAndFix(run: Run, original: Project, first: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
   const versions = [first];
-  const allSteps = [firstSteps];
-  const outcomes = new Map<number, Outcome>();
+  const outcomes = new Map<number, Outcome & { steps: GuideStep[] }>();
   const downloads = new Downloads();
   let steps = firstSteps;
   try {
     for (let attempt = 0; ; attempt++) {
       const project = versions[attempt];
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
-      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, steps, m, outcomes)))).filter((p) => p !== null);
+      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, forMachine(steps, m), m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
-      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) =>
-        askNemotron(now, p, steps, MACHINES.find((m) => m.id === p.machine)!.python, (guide) => readGuide(guide, run.plan.repo, commit)),
-      );
+      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) => {
+        const machine = MACHINES.find((m) => m.id === p.machine)!;
+        return askNemotron(now, p, forMachine(steps, machine), machine.python, (guide) => readGuide(guide, run.plan.repo, commit));
+      });
       const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit);
       if (!nextSteps) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;
-      allSteps.push(steps);
     }
   } catch (error) {
     console.error("The run stopped early", error);
@@ -154,7 +153,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       .filter(([path, after]) => after !== original.files[path])
       .map(([path, after]) => ({ path, before: original.files[path], after })),
     findings: findings.report(best),
-    pictures: outcomes.has(best) ? await comparePictures(versions[best], allSteps[best], outcomes.get(best)!) : [],
+    pictures: outcomes.has(best) ? await comparePictures(versions[best], outcomes.get(best)!.steps, outcomes.get(best)!) : [],
   };
   run.done = true;
   emit(run, { type: "run.finished", best });
@@ -257,7 +256,7 @@ export async function testMachine(
   original: Project,
   steps: GuideStep[],
   machine: TestMachine,
-  outcomes: Map<number, Outcome>,
+  outcomes: Map<number, Outcome & { steps: GuideStep[] }>,
 ): Promise<MachineProblem | null> {
   let container: Container | null = null;
   /** The last demo or training command we stopped before it was done */
@@ -284,7 +283,7 @@ export async function testMachine(
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;
           // Many guides leave out sudo for apt. A reader adds it, so a missing sudo is not a fault.
           const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
-          const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+          const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text), { longest: Math.max(limit, SETUP_LIMIT) });
           const state = container.state;
           /** Where the last try of this step begins in the log */
           let from = 0;
@@ -299,15 +298,17 @@ export async function testMachine(
             }
           }
           if (outcome === "passed") continue;
-          if (outcome === "timeout" && step.kind === "run") {
-            write("success", `Still running without an error after ${limit / 60} minutes, so it was stopped here.`);
+          // Without its data, a script that still runs shows nothing.
+          const broken = outcome === "timeout" && step.kind === "run" ? failedDownload(log.slice(from)) : null;
+          if (outcome === "timeout" && step.kind === "run" && !broken) {
+            write("success", `Still running without an error after ${limit / 60} minutes, not counting downloads, so it was stopped here.`);
             cutShort = { name: step.name, command: typed, state };
             continue;
           }
-          const found: Diagnosis =
-            outcome === "timeout"
-              ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${limit / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
-              : afterCut(diagnose(log.slice(from), machine.python), cutShort);
+          const found: Diagnosis = broken ??
+            (outcome === "timeout" || outcome === "downloading"
+              ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was ${outcome === "timeout" ? "" : "still downloading when it was "}stopped after ${(outcome === "timeout" ? limit : SETUP_LIMIT) / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
+              : afterCut(diagnose(log.slice(from), machine.python), cutShort));
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
           return { diagnosis: found, step, command, log, machine: machine.id };
@@ -315,7 +316,7 @@ export async function testMachine(
         if (step === steps[0]) {
           const changed = Object.keys(project.files).filter((path) => project.files[path] !== original.files[path]);
           for (const path of changed) {
-            const written = await container.exec(`cat > '${path}'`, 30, () => {}, project.files[path]);
+            const written = await container.exec(`cat > '${path}'`, 30, () => {}, { input: project.files[path] });
             if (written !== "passed") throw new Error(`Could not write ${path}`);
           }
           if (changed.length > 0) write("output", `Put in the fixed version of ${changed.join(" and ")}.`);
@@ -340,9 +341,9 @@ export async function testMachine(
     }
     // One working machine is enough to compare with the guide's pictures.
     if (container && project.pictures?.length && nemotronEnabled() && !outcomes.has(attempt)) {
-      outcomes.set(attempt, { output, made: [] });
+      outcomes.set(attempt, { steps, output, made: [] });
       const made = await container.newPictures().catch(() => []);
-      outcomes.set(attempt, { output, made: made.flatMap(({ path, bytes }) => {
+      outcomes.set(attempt, { steps, output, made: made.flatMap(({ path, bytes }) => {
         const mime = pictureType(bytes);
         return mime ? [{ path, mime, base64: bytes.toString("base64") }] : [];
       }) });

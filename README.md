@@ -21,7 +21,7 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `RUN_STEP_SECONDS` | How long a demo or training command may run. Reaching the limit without an error counts as working. If a later step needs a file that was not made yet, the command runs once more, for up to five times as long | 180 |
+| `RUN_STEP_SECONDS` | How long a demo or training command may run. Time spent on downloads does not count towards it. Reaching the limit without an error counts as working. If a download in it failed, or is still going on after `SETUP_STEP_SECONDS`, the step is "Not tested". If a later step needs a file that was not made yet, the command runs once more, for up to five times as long | 180 |
 | `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested" | 1800 |
 | `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
 | `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
@@ -30,6 +30,10 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 | `TEST_MACHINE_HOSTS` | Fixed addresses for hosts that are only reachable through a relay, as `host=ip,host=ip` | none |
 
 Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to start. The key stays on the server and never reaches the browser or a test machine. Check the key with `npm run nemotron`.
+
+## CPU and GPU commands
+
+Many guides show a command for a GPU and further down the same one for a CPU, with an option such as `--device=cpu`. A machine without a GPU gets the guide's own CPU command, and the log says so. If the guide has none, the command stays as it is.
 
 ## How a fix is made
 
@@ -56,7 +60,7 @@ cd web
 npm run eval
 ```
 
-It scores two things for each failure: whether the explanation names the real cause, and whether the change is right. In two cases the project's own code must change, so the right answer is no edit. The fixed rules get 21 of 21, but they were written with these failures in view, so that number only shows that the scoring works. Nemotron gets no answers and no rules, so its number is the one that counts.
+It scores two things for each failure: whether the explanation names the real cause, and whether the change is right. In one case the project's own code must change, so the right answer is no edit. The fixed rules get 21 of 21, but they were written with these failures in view, so that number only shows that the scoring works. Nemotron gets no answers and no rules, so its number is the one that counts.
 
 ## Check a change
 
