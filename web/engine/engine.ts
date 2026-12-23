@@ -13,11 +13,18 @@ import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMa
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
 import { PYTHON_FILE } from "./python";
-import { type Run, runs, save } from "./store";
+import { forget, type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
 const MAX_RUNS = 2;
+/** How many tests may start within an hour. Each one uses the server for minutes, and Nemotron credits. */
+const RUNS_PER_HOUR = Number(process.env.RUNS_PER_HOUR) || 20;
+/** After this time no new fix is tried. */
+const MAX_RUN_MINUTES = 90;
 const MAX_LINES = 1500;
+/** The diagnosis sees more of a log than the page does, but not without end. */
+const MAX_KEPT = 10_000;
+const MAX_GUIDE = 300_000;
 const MAX_FIXES = 5;
 const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 /** Training examples can run for days. Working for this long without an error counts as working. */
@@ -28,12 +35,14 @@ const REPEAT_LIMIT = RUN_LIMIT * 5;
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
 export async function fetchProject(repo: string, commit?: string): Promise<Project & { commit: string }> {
   const dir = await mkdtemp(path.join(tmpdir(), "guide-"));
+  const { NEBIUS_API_KEY: _, ...withoutKey } = process.env;
   const git = async (...args: string[]) =>
-    (await exec("git", args, { cwd: dir, timeout: 120_000, maxBuffer: 1 << 24, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } })).stdout;
+    (await exec("git", args, { cwd: dir, timeout: 120_000, maxBuffer: 1 << 24, env: { ...withoutKey, GIT_TERMINAL_PROMPT: "0" } })).stdout;
   try {
     const url = `https://github.com/${repo}`;
     const download = async () => {
-      if (!commit) return git("clone", "--quiet", "--bare", "--depth", "1", url, "repo.git");
+      // Only the few files that are read get downloaded, however big the project is.
+      if (!commit) return git("clone", "--quiet", "--bare", "--depth", "1", "--filter=blob:none", url, "repo.git");
       await git("init", "--quiet", "--bare", "repo.git");
       await git("-C", "repo.git", "fetch", "--quiet", "--depth", "1", url, commit);
       return git("-C", "repo.git", "update-ref", "--no-deref", "HEAD", commit);
@@ -46,6 +55,7 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
     const guidePath = tree.find((f) => /^readme(\.(md|markdown|rst|txt))?$/i.test(f));
     if (!guidePath) throw new EngineError("This project has no README, so there is no guide to test.");
     const guide = await show(guidePath);
+    if (guide.length > MAX_GUIDE) throw new EngineError(`${guidePath} is too long to read.`);
     const pictures = await Promise.all(
       findPictures(guide, tree, repo).map(async ({ path: file, line }) => {
         const options = { cwd: dir, timeout: 60_000, maxBuffer: MAX_BYTES + 1, encoding: "buffer" as const };
@@ -54,7 +64,7 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
         return bytes && mime ? [{ path: file, line, mime, base64: bytes.toString("base64") }] : [];
       }),
     );
-    const read = async (paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)])));
+    const read = async (paths: string[]) => Object.fromEntries((await Promise.all(paths.map(async (p) => [p, await show(p)] as const))).filter(([, text]) => text.length <= MAX_GUIDE));
     return {
       commit: (await git("-C", "repo.git", "rev-parse", "HEAD")).trim(),
       guidePath,
@@ -68,9 +78,30 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
   }
 }
 
+/** Tests that are being prepared, and when the last ones started */
+let preparing = 0;
+let started: number[] = [];
+
+/** Starts a test, or returns the one that is already running for this project. */
 export async function startRun(repo: string): Promise<string> {
-  if ([...runs.values()].filter((r) => !r.done).length >= MAX_RUNS)
-    throw new EngineError(`${MAX_RUNS} projects are being tested right now. Try again when one finishes.`);
+  const active = [...runs.values()].filter((r) => !r.done);
+  const same = active.find((r) => r.plan.repo.toLowerCase() === repo.toLowerCase());
+  if (same) return same.plan.id;
+  // Counted before anything slow happens, so that many requests at once cannot all slip through.
+  if (active.length + preparing >= MAX_RUNS) throw new EngineError(`${MAX_RUNS} projects are being tested right now. Try again when one finishes.`);
+  started = started.filter((t) => Date.now() - t < 3_600_000);
+  if (started.length >= RUNS_PER_HOUR) throw new EngineError("Too many tests were started in the last hour. Try again later.");
+  preparing++;
+  try {
+    const id = await prepareRun(repo);
+    started.push(Date.now());
+    return id;
+  } finally {
+    preparing--;
+  }
+}
+
+async function prepareRun(repo: string): Promise<string> {
   await checkMachines();
   const project = await fetchProject(repo);
   const { guidePath, commit } = project;
@@ -136,7 +167,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
       const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, forMachine(steps, m), m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
-      if (attempt === MAX_FIXES) break;
+      if (attempt === MAX_FIXES || Date.now() - run.startedAt > MAX_RUN_MINUTES * 60_000) break;
 
       const works = MACHINES.find((m) => !problems.some((p) => p.machine === m.id));
       const versionsOn = (machine: string) => installedVersions(run.events.flatMap((e) => (e.type === "log" && e.attempt === attempt && e.machine === machine ? [e.text] : [])));
@@ -172,7 +203,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
   };
   run.done = true;
   emit(run, { type: "run.finished", best });
-  await save(run).catch((error) => console.error("Could not save the run", error));
+  await save(run).then(() => forget(run.plan.id), (error) => console.error("Could not save the run", error));
 }
 
 /** Fixes every problem of one round at once. The rules go first, and the model is asked about the rest. */
@@ -302,11 +333,19 @@ export async function testMachine(
     for (const step of steps) {
       const at = { attempt, machine: machine.id, step: step.id };
       const log: LogLine[] = [];
+      let count = 0;
+      /** Where the last try of a command begins in the log */
+      let from = 0;
       const write = (level: LogLevel, text: string) => {
         log.push({ level, text });
-        // Keep a very long log readable; the diagnosis still sees every line.
-        if (log.length <= MAX_LINES) emit(run, { type: "log", ...at, level, text });
-        else if (log.length === MAX_LINES + 1) emit(run, { type: "log", ...at, level: "output", text: "Log shortened here." });
+        count++;
+        // The start and the end of a log say the most.
+        if (log.length > MAX_KEPT) {
+          log.splice(MAX_KEPT / 4, MAX_KEPT / 4);
+          from = Math.max(Math.min(from, MAX_KEPT / 4), from - MAX_KEPT / 4);
+        }
+        if (count <= MAX_LINES) emit(run, { type: "log", ...at, level, text });
+        else if (count === MAX_LINES + 1) emit(run, { type: "log", ...at, level: "output", text: "Log shortened here." });
       };
       const finish = (status: Extract<StepStatus, "passed" | "failed" | "untested">) => emit(run, { type: "step.finished", ...at, status });
 
@@ -321,8 +360,7 @@ export async function testMachine(
           const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
           const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text), { longest: Math.max(limit, SETUP_LIMIT) });
           const state = container.state;
-          /** Where the last try of this step begins in the log */
-          let from = 0;
+          from = 0;
           let outcome = await follow();
           if (outcome === "failed" && cutShort && !cutShort.repeated) {
             const missing = diagnose(log, python);
@@ -347,7 +385,7 @@ export async function testMachine(
             (outcome === "timeout" || late
               ? diagnoseTimeout(log.slice(from), command, (late ? SETUP_LIMIT : limit) / 60, python, late)
               : afterCut(diagnose(log.slice(from), python), cutShort));
-          if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
+          if (count > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
           const stale = found.rule === "old-pin" || found.rule === "no-version" ? await stalePins(container, command, project.files) : [];
           return { diagnosis: found, step, command, log, stale, machine: machine.id };
@@ -365,14 +403,15 @@ export async function testMachine(
         finish("passed");
       } catch (error) {
         console.error(error);
-        write("error", "The test machine stopped working.");
+        const reason = error instanceof EngineError ? error.message : "The test machine stopped working.";
+        write("error", reason);
         const diagnosis: Diagnosis = {
           kind: "untested",
           rule: "other",
           title: "The test machine stopped working",
           cause: "This is a problem on our side and says nothing about the guide.",
           fix: "Run the test again.",
-          text: "The test machine stopped working.",
+          text: reason,
         };
         finish("untested");
         return { diagnosis, step, command: "", log, machine: machine.id };

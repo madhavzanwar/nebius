@@ -26,6 +26,9 @@ export async function save({ plan, report, events, done }: Run): Promise<void> {
   await writeFile(file, JSON.stringify({ plan, report, events, done } satisfies SavedRun));
 }
 
+/** Finished runs are read from their file. In memory they stay a little longer, for browsers that are still reading along. */
+export const forget = (id: string) => void setTimeout(() => runs.delete(id), 10 * 60_000).unref();
+
 /** A running or finished run. Finished ones survive a restart of the server. */
 export async function findRun(id: string): Promise<SavedRun | null> {
   const live = runs.get(id);

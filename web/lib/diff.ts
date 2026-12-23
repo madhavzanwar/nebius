@@ -7,10 +7,31 @@ export interface DiffLine {
   changed?: [number, number];
 }
 
-/** Line diff by longest common subsequence. Setup guides are short, so O(n*m) is fine. */
+/** Above this many comparisons, everything between the first and the last change counts as changed. */
+const MAX_COMPARED = 4_000_000;
+
+/** Line diff by longest common subsequence, between the first and the last change. */
 export function diffLines(before: string, after: string): DiffLine[] {
-  const a = before.split("\n");
-  const b = after.split("\n");
+  const old = before.split("\n");
+  const now = after.split("\n");
+  const shortest = Math.min(old.length, now.length);
+  let head = 0;
+  while (head < shortest && old[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < shortest - head && old.at(-1 - tail) === now.at(-1 - tail)) tail++;
+  const a = old.slice(head, old.length - tail);
+  const b = now.slice(head, now.length - tail);
+  const same = (text: string, i: number, j: number): DiffLine => ({ kind: "same", text, oldNumber: i + 1, newNumber: j + 1 });
+  return markChangedWords([
+    ...old.slice(0, head).map((text, i) => same(text, i, i)),
+    ...compareLines(a, b).map((l) => ({ ...l, ...(l.oldNumber && { oldNumber: l.oldNumber + head }), ...(l.newNumber && { newNumber: l.newNumber + head }) })),
+    ...old.slice(old.length - tail).map((text, i) => same(text, old.length - tail + i, now.length - tail + i)),
+  ]);
+}
+
+function compareLines(a: string[], b: string[]): DiffLine[] {
+  if (a.length * b.length > MAX_COMPARED)
+    return [...a.map((text, i) => ({ kind: "removed" as const, text, oldNumber: i + 1 })), ...b.map((text, j) => ({ kind: "added" as const, text, newNumber: j + 1 }))];
   const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
@@ -30,7 +51,7 @@ export function diffLines(before: string, after: string): DiffLine[] {
       lines.push({ kind: "added", text: b[j], newNumber: ++j });
     }
   }
-  return markChangedWords(lines);
+  return lines;
 }
 
 /** Pairs each run of removed lines with the added lines after it and marks the part that differs. */

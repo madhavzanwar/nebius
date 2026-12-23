@@ -1,6 +1,6 @@
 import type { PictureCheck } from "@/lib/run";
 import { codeBlock, type Picture, type Project } from "./fix";
-import type { GuideStep } from "./guide";
+import { type GuideStep, MAX_LINE } from "./guide";
 import { askModel, nemotronEnabled } from "./nemotron";
 
 const MAX_PICTURES = 4;
@@ -10,6 +10,7 @@ export const MAX_BYTES = 4_000_000;
 export function findPictures(guide: string, tree: string[], repo: string): { path: string; line: number }[] {
   const found: { path: string; line: number }[] = [];
   guide.split("\n").forEach((text, line) => {
+    if (text.length > MAX_LINE) return;
     const targets = [
       ...text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g),
       ...text.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi),

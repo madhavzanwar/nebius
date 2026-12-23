@@ -11,13 +11,19 @@ Needs Node.js 22, git and Docker.
 ```bash
 cd web
 npm ci
-npm run machines   # builds the Ubuntu test machines, once
+npm run machines   # builds the Ubuntu test machines, once and again after an update
 npm run dev
 ```
 
 Open http://localhost:3000. Without Docker, the recorded run on the homepage still works.
 
-Testing a project runs its code. Each machine is a throwaway container, and the machines of one run share only their pip downloads. Every machine has limits on memory, CPU and processes, and it gets no keys and no files from the host. It can still reach the network, so keep the server on your own computer and do not open it to the internet.
+Testing a project runs its code, so the test machines are closed off:
+
+- Each machine is a throwaway container with limits on memory, CPU, processes and output. It gets no keys and no files from the host. The machines of one run share only their pip downloads.
+- It can reach websites (ports 80 and 443) and name servers, and nothing else: not this computer, not its local network, not a cloud provider's internal address, not the other machines. The rules are set before each test. If that fails, no test starts.
+- At most two tests run at once. The number per hour is limited, a test tries no new fix after 90 minutes, and a machine is stopped before the disk is full.
+
+A container shares the kernel of its host. Before you open the server to the internet, put it on a computer of its own with nothing else on it, use [gVisor](https://gvisor.dev) (`TEST_MACHINE_RUNTIME=runsc`), and put a proxy with HTTPS and a limit per visitor in front. The server has no accounts: everyone who can open it can start a test, and all of them share the limits.
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -25,6 +31,9 @@ Testing a project runs its code. Each machine is a throwaway container, and the 
 | `SETUP_STEP_SECONDS` | How long an install command may run. Reaching the limit counts as "Not tested", unless pip said that it was still searching for versions that fit together. That is a problem of the guide | 1800 |
 | `NEBIUS_API_KEY` | Key for Nebius Token Factory. Without it, only the fixed rules look for fixes | none |
 | `NEBIUS_MODEL` | The model that is asked | `nvidia/Nemotron-3.5-Super-VL` |
+| `RUNS_PER_HOUR` | How many tests may start within an hour, by everyone together | 20 |
+| `MIN_FREE_DISK_GB` | A machine is stopped when less disk than this is free | 8 |
+| `TEST_MACHINE_RUNTIME` | Another Docker runtime for the machines, such as `runsc` from gVisor | Docker's own |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
 | `TEST_MACHINE_PIP_INDEX` | Address of a pip mirror, such as proxpi or devpi, so big packages are fetched once | none |
 | `TEST_MACHINE_HOSTS` | Fixed addresses for hosts that are only reachable through a relay, as `host=ip,host=ip` | none |
@@ -99,6 +108,7 @@ npm run build
 | `web/engine/findings.ts` | Tracks which problems are really gone after a fix |
 | `web/engine/engine.ts` | Tests, fixes and tests again, then picks the best guide |
 | `web/lib/run.ts` | The events the test engine sends, and how the UI reads them |
+| `web/engine/network.ts` | The network rules that close off the test machines |
 | `web/lib/example-run.json` | The recorded real run on the homepage, as the engine saved it. Only its id was changed |
 
 ## License

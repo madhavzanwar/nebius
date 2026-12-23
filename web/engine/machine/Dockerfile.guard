@@ -1,0 +1,3 @@
+# Runs for a moment before each test, to set the network rules of the test machines.
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends iptables

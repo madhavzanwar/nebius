@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import type { Machine } from "@/lib/run";
+import { GUARD_IMAGE, guardNetwork, NETWORK, type Opening } from "./network";
 
 const run = promisify(execFile);
 export const LABEL = "gpu-setup-checker";
@@ -20,7 +21,7 @@ export class EngineError extends Error {}
 
 export async function checkMachines(): Promise<void> {
   try {
-    await run("docker", ["image", "inspect", ...MACHINES.map((m) => m.image)], { maxBuffer: 1 << 24 });
+    await run("docker", ["image", "inspect", ...MACHINES.map((m) => m.image), GUARD_IMAGE], { maxBuffer: 1 << 24 });
   } catch (error) {
     const text = String((error as { stderr?: string }).stderr ?? error);
     throw new EngineError(
@@ -28,6 +29,12 @@ export async function checkMachines(): Promise<void> {
         ? "The test machines are not built yet. Run npm run machines, then try again."
         : "Docker is not running on this server. Start Docker, then try again.",
     );
+  }
+  try {
+    await guardNetwork(openings());
+  } catch (error) {
+    console.error(error);
+    throw new EngineError("The network of the test machines could not be closed off, so nothing was started. The server log says why.");
   }
 }
 
@@ -45,6 +52,20 @@ const pipIndex = () => process.env.TEST_MACHINE_PIP_INDEX || null;
 
 /** Fixed addresses for some hosts, as "host=ip,host=ip", for networks that only reach them through a relay. */
 const extraHosts = () => (process.env.TEST_MACHINE_HOSTS ?? "").split(",").filter((pair) => /^[\w.-]+=[\d.]+$/.test(pair));
+
+/** What the two settings above need to reach */
+export const openings = (): Opening[] => {
+  const index = pipIndex() && new URL(pipIndex()!);
+  return [
+    ...(index && /^[\d.]+$/.test(index.hostname) ? [{ ip: index.hostname, port: Number(index.port) || (index.protocol === "https:" ? 443 : 80) }] : []),
+    ...[...new Set(extraHosts().map((pair) => pair.split("=")[1]))].flatMap((ip) => [{ ip, port: 443 }, { ip, port: 80 }]),
+  ];
+};
+
+/** A test stops when less than this is free, before the disk of the server is full. */
+const MIN_FREE_GB = Number(process.env.MIN_FREE_DISK_GB) || 8;
+/** A program that prints more than this only fills the memory of the server. */
+const MAX_OUTPUT = 100_000_000;
 
 /** Each machine may use this many CPUs. */
 const CPUS = "2";
@@ -101,20 +122,37 @@ export class Downloads {
   }
 }
 
-/** One throwaway container. The project's code runs in here and gets no keys and no host files. */
+/** One throwaway container. The project's code runs in here and gets no keys, no host files and only the web. */
 export class Container {
   private constructor(private readonly name: string) {}
 
   /** The folder and variables that the next command starts with. Set it to an earlier value to go back. */
   state = 0;
   private lastState = 0;
+  /** Why we stopped the machine ourselves */
+  private stopped: EngineError | null = null;
+
+  /** Ends the machine. The command that is running then reports the reason. */
+  private stop(reason: string): void {
+    this.stopped ??= new EngineError(reason);
+    void this.remove();
+  }
+
+  private async checkDisk(): Promise<void> {
+    const free = await run("docker", ["exec", this.name, "df", "--output=avail", "-BG", "/"]).then((r) => Number(r.stdout.match(/(\d+)G/)?.[1] ?? NaN), () => NaN);
+    if (free < MIN_FREE_GB) this.stop("The disk of the test server is almost full, so this machine was stopped. This says nothing about the guide.");
+  }
 
   static async start(machine: TestMachine, downloads: Downloads): Promise<Container> {
     const name = `${LABEL}-${randomUUID().slice(0, 12)}`;
     const ca = extraCa();
     await run("docker", [
       "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
-      "--memory", "6g", "--cpus", CPUS, "--pids-limit", "2048",
+      "--network", NETWORK,
+      "--memory", "6g", "--memory-swap", "6g", "--cpus", CPUS, "--pids-limit", "2048",
+      // Not needed to install or run anything, but useful for an attack
+      ...["NET_RAW", "MKNOD", "SETPCAP"].flatMap((c) => ["--cap-drop", c]),
+      ...(process.env.TEST_MACHINE_RUNTIME ? ["--runtime", process.env.TEST_MACHINE_RUNTIME] : []),
       ...downloads.mounts,
       ...extraHosts().flatMap((pair) => ["--add-host", pair.replace("=", ":")]),
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
@@ -134,6 +172,7 @@ export class Container {
     if (ca || index)
       await run("docker", ["exec", "--user", "root", "--env", `PIP_CONF=${pipConf}`, name, "sh", "-c",
         `${ca ? "cat /usr/local/share/ca-certificates/extra.crt >> /etc/ssl/certs/ca-certificates.crt && " : ""}printf '%s\\n' "$PIP_CONF" > /etc/pip.conf`]);
+    await container.checkDisk();
     return container;
   }
 
@@ -142,6 +181,7 @@ export class Container {
    * the next command, so `cd` and activating an environment work as they do in a terminal.
    */
   exec(command: string, limitSeconds: number, onLine: (text: string) => void, { input, watcher, longest = limitSeconds }: ExecOptions = {}): Promise<Outcome> {
+    if (this.stopped) return Promise.reject(this.stopped);
     const from = `/tmp/.shell-state-${this.state}`;
     this.state = ++this.lastState;
     const to = `/tmp/.shell-state-${this.state}`;
@@ -165,7 +205,10 @@ export class Container {
       let line = "";
       let stopped = false;
       let worked = 0;
+      let printed = 0;
+      let seconds = 0;
       const clock = setInterval(() => {
+        if (++seconds % 10 === 0) void this.checkDisk();
         const now = rest.split("\r").findLast((l) => l.trim()) ?? line;
         if (longest === limitSeconds || stopped || isDownloading(now) || ++worked < limitSeconds) return;
         stopped = true;
@@ -179,6 +222,8 @@ export class Container {
         onLine(text.length > 2000 ? `${text.slice(0, 2000)}…` : text);
       };
       const read = (chunk: string) => {
+        printed += chunk.length;
+        if (printed > MAX_OUTPUT) return this.stop("The program printed far too much, so this machine was stopped.");
         const lines = (rest + chunk).split("\n");
         rest = lines.pop()!.slice(-100_000);
         line = lines.findLast((l) => l.trim()) ?? line;
@@ -190,6 +235,7 @@ export class Container {
       child.on("close", (code) => {
         clearTimeout(last);
         clearInterval(clock);
+        if (this.stopped) return reject(this.stopped);
         if (rest) emit(rest);
         const outOfTime = Date.now() - started >= longest * 1000;
         if (code === 0) resolve("passed");
