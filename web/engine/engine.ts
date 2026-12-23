@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
 import { type Diagnosis, diagnose, failedDownload, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
-import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, type GuideStep, readGuide } from "./guide";
+import { DEPENDENCY_FILE, isStale, pinsOf, type Problem, type Project, proposeFix } from "./fix";
+import { forMachine, type GuideStep, packageName, readGuide } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
@@ -72,11 +72,12 @@ export async function startRun(repo: string): Promise<string> {
   await checkMachines();
   const project = await fetchProject(repo);
   const { guidePath, commit } = project;
-  let steps = readGuide(project.files[guidePath], repo, commit);
+  const pypiName = packageName(project.files);
+  let steps = readGuide(project.files[guidePath], repo, commit, pypiName);
   let first: Project = project;
   if (!steps) {
     const typed = await typeOutPictures(project);
-    steps = typed === null ? null : readGuide(typed, repo, commit);
+    steps = typed === null ? null : readGuide(typed, repo, commit, pypiName);
     if (typed !== null && steps) {
       first = { ...project, files: { ...project.files, [guidePath]: typed } };
       steps[0].note = "This guide shows its commands only in pictures. Nemotron typed them out.";
@@ -120,6 +121,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
   const versions = [first];
   const outcomes = new Map<number, Outcome & { steps: GuideStep[] }>();
   const downloads = new Downloads();
+  const pypiName = packageName(original.files);
   let steps = firstSteps;
   try {
     for (let attempt = 0; ; attempt++) {
@@ -131,9 +133,9 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
 
       const next = await fixRound(project, problems, steps, findings, attempt, (now, p) => {
         const machine = MACHINES.find((m) => m.id === p.machine)!;
-        return askNemotron(now, p, forMachine(steps, machine), machine.python, (guide) => readGuide(guide, run.plan.repo, commit));
+        return askNemotron(now, p, forMachine(steps, machine), machine.python, (guide) => readGuide(guide, run.plan.repo, commit, pypiName));
       });
-      const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit);
+      const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit, pypiName);
       if (!nextSteps) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
@@ -245,6 +247,18 @@ async function finishCut(container: Container, cut: CutShort, file: string, writ
   return done;
 }
 
+/** Asks pip on the test machine which pinned versions are too old to have a ready-made file for its Python. */
+async function stalePins(container: Container, command: string, files: Project["files"]): Promise<string[]> {
+  const stale: string[] = [];
+  for (const { name, version } of pinsOf(command, files).slice(0, 40)) {
+    let output = "";
+    // There is no version 0, so nothing is installed and pip lists what it has.
+    await container.exec(`pip3 install --no-deps --only-binary :all: '${name}==0'`, 60, (line) => (output += `${line}\n`));
+    if (isStale(version, output)) stale.push(`${name}==${version}`);
+  }
+  return stale;
+}
+
 type MachineProblem = Problem & { machine: string };
 
 /** Follows the steps on one fresh machine. Returns the problem that stopped it, or null if all steps worked. */
@@ -311,7 +325,8 @@ export async function testMachine(
               : afterCut(diagnose(log.slice(from), machine.python), cutShort));
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
-          return { diagnosis: found, step, command, log, machine: machine.id };
+          const stale = found.rule === "old-pin" || found.rule === "no-version" ? await stalePins(container, command, project.files) : [];
+          return { diagnosis: found, step, command, log, stale, machine: machine.id };
         }
         if (step === steps[0]) {
           const changed = Object.keys(project.files).filter((path) => project.files[path] !== original.files[path]);

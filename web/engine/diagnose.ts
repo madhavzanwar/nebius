@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "other";
 
 export interface Diagnosis {
@@ -30,6 +30,12 @@ interface Rule {
 const PIP_NAMES: Record<string, string> = {
   cv2: "opencv-python", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml",
   bs4: "beautifulsoup4", pkg_resources: "setuptools", distutils: "setuptools",
+};
+
+/** Parts that a well-known package dropped: the first version without it, and the first Python that has no older version. */
+export const REMOVED_PARTS: Record<string, { name: string; limit: string; pythonBelow: string }> = {
+  "torchvision.transforms.functional_tensor": { name: "torchvision", limit: "0.17", pythonBelow: "3.12" },
+  "torch._six": { name: "torch", limit: "2.0", pythonBelow: "3.12" },
 };
 
 /** The first rule that matches wins, so exact causes come before general ones. */
@@ -88,6 +94,16 @@ const RULES: Rule[] = [
       title: `Ubuntu no longer has the package ${m[1]}`,
       cause: "The system package was renamed or removed in current Ubuntu versions.",
       fix: "Replace it with the current package name.",
+    }),
+  },
+  {
+    pattern: /ContextualVersionConflict: \(([\w.-]+) /,
+    kind: "guide",
+    name: "old-pip",
+    explain: (m, python) => ({
+      title: "The pip of a new environment is too old for this package",
+      cause: `The package needs others while it is built. The pip that comes with Python ${python} leaves that to setuptools, which picked versions of ${m[1]} that do not fit together.`,
+      fix: "Upgrade pip before the first install.",
     }),
   },
   {
@@ -171,6 +187,26 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: new RegExp(`No module named '(${Object.keys(REMOVED_PARTS).join("|").replaceAll(".", "\\.")})'`),
+    kind: "guide",
+    name: "removed-part",
+    explain: (m) => ({
+      title: `The code does not match the installed ${REMOVED_PARTS[m[1]].name}`,
+      cause: `It uses ${m[1]}, which ${REMOVED_PARTS[m[1]].name} ${REMOVED_PARTS[m[1]].limit} removed. The guide does not limit the version.`,
+      fix: `Install a ${REMOVED_PARTS[m[1]].name} version before ${REMOVED_PARTS[m[1]].limit}.`,
+    }),
+  },
+  {
+    pattern: /RuntimeError: Numpy is not available|numpy\.core\.multiarray failed to import/,
+    kind: "guide",
+    name: "numpy-abi",
+    explain: () => ({
+      title: "An installed package does not work with NumPy 2",
+      cause: "The package was built for NumPy 1, and pip installed NumPy 2 next to it. The guide does not limit the version.",
+      fix: "Install a NumPy version before 2.",
+    }),
+  },
+  {
     pattern: /ModuleNotFoundError: No module named '(\w+)\.([\w.]+)'/,
     kind: "unknown",
     explain: (m) => ({
@@ -251,6 +287,8 @@ const RULES: Rule[] = [
 ];
 
 const LOOKS_LIKE_ERROR = /^\s*(?:[\w.]*(?:Error|Exception)\b|error:|ERROR:|fatal:|E: )/;
+/** pip ends a failed build with lines that only say that it failed. */
+const PIP_SUMMARY = /error: (?:metadata-generation-failed|subprocess-exited-with-error)/;
 export const isErrorLine = (text: string): boolean =>
   /^\s*(?:ERROR|error|fatal|E): |^(?:[\w.]+\.)?\w*(?:Error|Exception)(?::|$)|^Traceback |command not found$/.test(text);
 
@@ -326,6 +364,6 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     title: "This step stopped with an error",
     cause: "The cause is not one the checker knows yet. The log shows the full error.",
     fix: "Read the log, then correct the guide or the project.",
-    text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
+    text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l) && !PIP_SUMMARY.test(l)) ?? output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
   };
 }

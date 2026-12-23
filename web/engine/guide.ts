@@ -20,6 +20,8 @@ interface Command {
   kind: Kind;
   /** Mentioned in a sentence, not shown in a code block */
   inline?: boolean;
+  /** What we did with this command that the guide does not say */
+  note?: string;
 }
 interface RunCommand extends Command {
   /** The same command as the guide writes it for a CPU */
@@ -34,7 +36,7 @@ const MAX_RUN_COMMANDS = 2;
 const SHELL = /^(sh|bash|shell|console|zsh|shell-session|terminal|text)?$/i;
 const PYTHON = /^(py|python|python3)$/i;
 const PROGRAMS =
-  /^(sudo|git|cd|pip3?|python3?|conda|mamba|source|\.|export|mkdir|wget|curl|apt|apt-get|uv|uvx|poetry|make|pytest|tox|bash|sh|torchrun|accelerate|unzip|tar|cp|mv|virtualenv|cmake|\.\/\S+|[A-Z_]+=\S+)(\s|$)/;
+  /^(sudo|git|cd|pip3?|python3?|conda|mamba|source|\.|export|mkdir|wget|curl|apt|apt-get|uv|uvx|poetry|make|pytest|tox|bash|sh|torchrun|accelerate|unzip|tar|cp|mv|virtualenv|cmake|rm|chmod|ln|\.\/\S+|[A-Z_]+=\S+)(\s|$)/;
 const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|path\/to|very_long|\b(data|train|test|input|text|queries)\.txt\b|\bmodel\.bin\b|(^|\s)\.\.\.(\s|$)/;
 /** A comment such as `# ...` leaves nothing for the reader to fill in. */
 const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXAMPLE'", "").replace(/(^|\s)#.*$/gm, ""));
@@ -42,14 +44,43 @@ const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXA
 const PREPARES = /\b(prepare|preprocess|download)[\w-]*\.(py|sh)\b/;
 /** An option that keeps a command off the GPU */
 const ON_CPU = /(^|\s)(CUDA_VISIBLE_DEVICES=(-1|""|'')?\s|(--?|\+)?(device|accelerator)[=\s]["']?cpu\b|--(no|disable)[-_](cuda|gpu)\b|--(use[-_])?cpu([-_]only)?(\s|$))/;
+/** Programs for Windows. The test machines run Ubuntu. */
+const WINDOWS = /^\S+\.(exe|bat|cmd|ps1)(\s|$)/i;
 const COMPOUND = /^\s*(for|while|if|case)\b|<<-?\s*['"]?\w+/m;
+
+/** The names that a Python example makes at its top level. */
+const madeNames = (code: string): string[] =>
+  [...code.matchAll(/^(?:(?:from\s+\S+\s+)?import\s+([\w., ]+)|(?:def|class)\s+(\w+)|([\w, ]+?)\s*=(?!=))/gm)].flatMap(([, imported, defined, assigned]) =>
+    defined ? [defined] : (imported ?? assigned).split(",").map((n) => n.trim().split(/\s+as\s+/).pop()!.split(".")[0]).filter(Boolean),
+  );
+const EXAMPLE = /^python3 - <<'END_OF_EXAMPLE'\n([\s\S]*)\nEND_OF_EXAMPLE$/;
+const exampleCommand = (code: string) => `python3 - <<'END_OF_EXAMPLE'\n${code}\nEND_OF_EXAMPLE`;
+/** Stands between examples that only work together */
+export const NEXT_EXAMPLE = "\n# The guide's next example:\n";
+
+/** Guides often split one Python session into several blocks. A later block then needs the ones before it. */
+function joinExamples(commands: Command[]): Command[] {
+  let session = "";
+  return commands.map((c) => {
+    const code = c.text.match(EXAMPLE)?.[1];
+    if (code === undefined) return c;
+    const own = madeNames(code);
+    const used = new Set(code.replace(/#.*$|(["']).*?\1/gm, "").match(/\b[A-Za-z_]\w*/g));
+    if (!madeNames(session).some((name) => used.has(name) && !own.includes(name))) {
+      session = code;
+      return c;
+    }
+    session += NEXT_EXAMPLE + code;
+    return { ...c, text: exampleCommand(session), note: "This example continues the one before it, so both ran together." };
+  });
+}
 
 function classify(text: string): Kind {
   const t = text.replace(/^sudo\s+(-\S+\s+)*/, "").replace(/^([A-Z_]+=\S*\s+)+/, "");
   if (/^git clone\b/.test(t)) return "clone";
   if (/^cd\b/.test(t)) return "cd";
   if (/^(source|\.)\s|(^|\s)(-m venv|virtualenv|(conda|mamba) (env )?(create|activate)|uv venv)\b/.test(t)) return "env";
-  if (/\bpip3? install\b|^(apt|apt-get|conda|mamba|poetry|uv) |\bsetup\.py (install|develop)\b|^(make|cmake|mkdir|wget|curl|unzip|tar|cp|mv|export)\b/.test(t))
+  if (/\bpip3? install\b|^(apt|apt-get|conda|mamba|poetry|uv) |\bsetup\.py (install|develop)\b|^(make|cmake|mkdir|wget|curl|unzip|tar|cp|mv|rm|chmod|ln|export)\b/.test(t))
     return "install";
   return "run";
 }
@@ -124,7 +155,7 @@ function readSections(markdown: string): Section[] {
         const body = fence.lines.join("\n");
         if (SHELL.test(fence.language)) add(shellCommands(body));
         else if (PYTHON.test(fence.language) && !hasBlanks(body) && !/^>>>/m.test(body))
-          current().commands.push({ text: `python3 - <<'END_OF_EXAMPLE'\n${body}\nEND_OF_EXAMPLE`, kind: "run" });
+          current().commands.push({ text: exampleCommand(body), kind: "run" });
         fence = null;
       } else fence.lines.push(line);
       continue;
@@ -195,13 +226,44 @@ function cloneFolder(command: string | undefined, repo: string): string {
   return /^\w[\w.-]*$/.test(name) ? name : repo.split("/")[1];
 }
 
+const plainName = (name: string) => name.toLowerCase().replace(/[-_.]/g, "");
+/** The packages, such as `tiny` or `tiny[plot]`, that a pip command installs by name. */
+const pipPackages = (command: string) =>
+  (command.match(/\bpip3? install\s+(.*)/)?.[1] ?? "").replace(/['"]/g, "").split(/\s+/).filter((w) => /^[a-z]/i.test(w) && !/\.txt$/.test(w));
+const fromSource = (command: string) => /\bpip3? install\b.*\s\.(\[.*\])?(\s|$)|\bsetup\.py\b/.test(command);
+
+/** The name the project has on PyPI, which is not always the name of its repository. */
+export function packageName(files: Record<string, string>): string | undefined {
+  const project = (files["pyproject.toml"] ?? "").match(/^\[project\]([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1];
+  return project?.match(/^name\s*=\s*["']([\w.-]+)["']/m)?.[1] ?? files["setup.py"]?.match(/\bname\s*=\s*["']([\w.-]+)["']/)?.[1];
+}
+
+/** `pip install tiny` and later `pip install tiny[plot]` or the same line again: only the first one is needed. */
+function withoutExtras(setup: Command[]): Command[] {
+  const kept: Command[] = [];
+  const extras: string[] = [];
+  const have = new Set<string>();
+  for (const c of setup) {
+    const packages = pipPackages(c.text);
+    if (packages.length > 0 && !/\s-/.test(c.text.split("install")[1]) && packages.every((p) => have.has(plainName(p.replace(/\[.*/, ""))) && !/[=<>~!]/.test(p))) {
+      extras.push(...packages.filter((p) => p.includes("[")));
+      continue;
+    }
+    packages.forEach((p) => have.add(plainName(p.replace(/\[.*|[=<>~!].*/g, ""))));
+    kept.push(c);
+  }
+  const at = kept.findIndex((c) => extras.length > 0 && pipPackages(c.text).length > 0);
+  if (at >= 0) kept[at] = { ...kept[at], note: `The guide also lists optional extras, which were not tested: ${extras.join(", ")}.` };
+  return kept;
+}
+
 /**
  * Reads a guide with fixed rules: the first section that installs something, then the first
  * commands that run something. Returns null when the guide has no command to run at all.
  */
-export function readGuide(markdown: string, repo: string, commit: string): GuideStep[] | null {
+export function readGuide(markdown: string, repo: string, commit: string, pypiName?: string): GuideStep[] | null {
   const sections = readSections(markdown);
-  const usable = (c: Command) => c.kind === "clone" || !hasBlanks(c.text);
+  const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || WINDOWS.test(c.text));
 
   const runIndex = sections.findIndex((s) => s.commands.some((c) => c.kind === "run" && usable(c)));
   const runSection = sections[runIndex];
@@ -209,17 +271,19 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
   const installSection = sections.find((s, i) =>
     s.commands.some((c) => c.kind === "clone" || (c.kind === "install" && (!c.inline || runIndex < 0 || i <= runIndex))),
   );
-  const clone = installSection?.commands.find((c) => c.kind === "clone");
+  let clone = installSection?.commands.find((c) => c.kind === "clone");
   let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && c.kind !== "clone" && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
   if (setup.some((c) => c.kind === "install" && !c.inline)) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
+  setup = withoutExtras(setup);
+
   const run: RunCommand[] = [];
   let runs = 0;
-  for (const command of runSection?.commands ?? []) {
+  for (const command of joinExamples((runSection?.commands ?? []).filter(usable))) {
     if (runs === MAX_RUN_COMMANDS) break;
-    if (!usable(command) || command.kind === "clone") continue;
+    if (command.kind === "clone") continue;
     if (runSection === installSection && command.kind !== "run") continue;
     // Already there, as the CPU form of an earlier command.
     if (run.some((c) => c.onCpu === command.text)) continue;
@@ -228,19 +292,27 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
   }
   if (setup.length === 0 && run.length === 0) return null;
 
+  // Someone who installs the published package never has the source. Its folder would even hide the package.
+  const ownNames = [repo.split("/")[1], pypiName ?? ""].map(plainName);
+  const own = (installSection?.commands ?? []).find((c) => setup.some((s) => s.text === c.text) && pipPackages(c.text).some((p) => ownNames.includes(plainName(p.replace(/[=<>~![].*/, "")))));
+  const order = (c: Command) => installSection!.commands.indexOf(c);
+  const published =
+    own !== undefined &&
+    (!clone || order(own) < order(clone)) &&
+    run.every((c) => EXAMPLE.test(c.text)) &&
+    !setup.some((c) => /\s-r\s/.test(c.text) || (fromSource(c.text) && order(c) < order(own)));
+  if (published) {
+    // What follows about the source is the other way to install.
+    clone = undefined;
+    setup = setup.filter((c) => !fromSource(c.text) && !/^(cd|wget|curl|unzip|tar|rm|make|cmake)\b/.test(c.text));
+  }
+
   const folder = cloneFolder(clone?.text, repo);
   // Only the `cd` into the project itself belongs to cloning it.
   const entersFolder = setup.findIndex(
     (c) => c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase(),
   );
   const cd = entersFolder >= 0 ? setup.splice(entersFolder, 1)[0].text : `cd ${folder}`;
-  // Someone who installs the published package never has the source. Its folder would even hide the package.
-  const plainName = (name: string) => name.toLowerCase().replace(/[-_.]/g, "");
-  const published =
-    !clone &&
-    run.every((c) => c.text.includes("END_OF_EXAMPLE")) &&
-    setup.some((c) => /\bpip3? install\b/.test(c.text) && c.text.split(/\s+/).some((w) => plainName(w) === plainName(repo.split("/")[1]))) &&
-    !setup.some((c) => /\s-r\s|\s\.(\s|$)|setup\.py/.test(c.text));
   const steps: Omit<GuideStep, "id">[] = [
     published
       ? {
@@ -277,7 +349,7 @@ export function readGuide(markdown: string, repo: string, commit: string): Guide
     };
     pending.push(command.text);
     if (command.kind === "cd" || /^(export|mkdir)\b/.test(command.text)) continue;
-    steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending, ...(withoutGpu && { withoutGpu }) });
+    steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending, ...(command.note && { note: command.note }), ...(withoutGpu && { withoutGpu }) });
     pending = [];
   }
   return steps.map((step, i) => ({ id: `s${i + 1}`, ...step }));
