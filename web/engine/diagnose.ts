@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "no-set" | "other";
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -179,6 +179,16 @@ const RULES: Rule[] = [
       title: "keras is newer than TensorFlow",
       cause: "keras is a package of its own. Without a limit, pip installs one that the older TensorFlow here cannot work with.",
       fix: "Limit keras to a version older than 2.4.",
+    }),
+  },
+  {
+    pattern: /Argument\(s\) not recognized: \{'(lr|decay)'|(Keras 3) only supports V3 `\.keras` files/,
+    kind: "guide",
+    name: "keras-3",
+    explain: (m) => ({
+      title: "The project was written for Keras 2",
+      cause: `TensorFlow 2.16 and newer bring Keras 3, which ${m[1] ? `no longer accepts ${m[1]}` : "no longer reads the older model files"}.`,
+      fix: "Install tf_keras, which is Keras 2, and set TF_USE_LEGACY_KERAS=1.",
     }),
   },
   {

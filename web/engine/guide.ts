@@ -298,6 +298,7 @@ function cloneFolder(command: string | undefined, repo: string): string {
   return /^\w[\w.-]*$/.test(name) ? name : repo.split("/")[1];
 }
 
+const cdName = (c: Command) => c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "");
 const plainName = (name: string) => name.toLowerCase().replace(/[-_.]/g, "");
 /** The packages, such as `tiny` or `tiny[plot]`, that a pip command installs by name. */
 const pipPackages = (command: string) =>
@@ -378,9 +379,12 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   const ownClone = clones.find((c) => plainName(cloneName(c.text)) === projectName) ?? clones[0];
   const folder = cloneFolder(ownClone?.text, repo);
   const isOwnClone = (c: Command) => c.kind === "clone" && [plainName(cloneName(ownClone.text)), projectName].includes(plainName(cloneName(c.text)));
+  /** Some projects hold a folder with their own name in other letters, such as OpenKE/openke. */
+  const entered = clones.length > 0 && [installSection, runSection].flatMap((s) => s?.commands ?? []).some((c) => c.kind === "cd" && cdName(c) === folder);
+  const isFolder = (c: Command) => c.kind === "cd" && (cdName(c) === folder || (!entered && cdName(c).toLowerCase() === folder.toLowerCase()));
   /** The project is cloned in the first step already, so the `cd` that belongs to a clone further down would look for a folder inside it. */
   const entersClone = (c: Command, i: number, all: Command[]) =>
-    c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase() && all.slice(0, i).some(isOwnClone);
+    isFolder(c) && all.slice(0, i).some(isOwnClone);
   const stays = (c: Command) => !isOwnClone(c) && !(c.kind === "clone" && hasBlanks(c.text));
 
   let clone = installSection?.commands.find(isOwnClone);
@@ -429,9 +433,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   }
 
   // Only the `cd` into the project itself belongs to cloning it.
-  const entersFolder = setup.findIndex(
-    (c) => c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase(),
-  );
+  const entersFolder = setup.findIndex(isFolder);
   const cd = entersFolder >= 0 ? setup.splice(entersFolder, 1)[0].text : `cd ${folder}`;
   const steps: Omit<GuideStep, "id">[] = [
     published

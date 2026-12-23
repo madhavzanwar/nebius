@@ -386,6 +386,18 @@ describe("fixing a guide", () => {
     expect(fix(guide("cd nowhere/"), "cd nowhere/", error("nowhere/"), {}, tree)).toBeNull();
   });
 
+  it("brings Keras 2 back for code that Keras 3 broke", () => {
+    const fixed = fix(block("$ pip install tiny-model\n$ python a.py"), "python a.py", "ValueError: Argument(s) not recognized: {'lr': 0.002}")!;
+    expect(fixed.after["README.md"]).toBe(block("$ pip install tiny-model\n$ pip install tf_keras\n$ export TF_USE_LEGACY_KERAS=1\n$ python a.py"));
+    expect(fixed.commands.slice(-3)).toEqual(["pip install tf_keras", "export TF_USE_LEGACY_KERAS=1", "python a.py"]);
+  });
+
+  it("enters a folder that has the project's name in other letters", () => {
+    const steps = read(block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\ncd tiny-model\nbash make.sh\npython a.py"));
+    expect(steps[0].commands.slice(0, 2)).toEqual(["git clone https://github.com/acme/Tiny-Model Tiny-Model", "cd Tiny-Model"]);
+    expect(steps.flatMap((s) => s.commands)).toContain("cd tiny-model");
+  });
+
   it("limits keras when it is newer than TensorFlow", () => {
     const fixed = fix(block("pip install tiny-model\npython a.py"), "python a.py", "AttributeError: module 'tensorflow.compat.v2' has no attribute '__internal__'");
     expect(fixed!.commands).toEqual(expect.arrayContaining(['pip install "keras<2.4"']));

@@ -519,6 +519,16 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
 
+    case "keras-3": {
+      const both = (pip: string) => `${pip} install tf_keras && export TF_USE_LEGACY_KERAS=1`;
+      if (steps.some((s) => s.commands.some((c) => c.includes("TF_USE_LEGACY_KERAS")))) return null;
+      const added = addInstall(project, problem, steps, both);
+      if (!added) return null;
+      // On lines of their own, except inside a sentence
+      const text = added[guidePath].replace(/^(\s*(?:\$\s+)?)(\S.* install tf_keras) && (export TF_USE_LEGACY_KERAS=1)$/m, "$1$2\n$1$3");
+      return { description: "Added Keras 2, which is the package tf_keras, and told TensorFlow to use it.", files: { [guidePath]: text } };
+    }
+
     case "keras-too-new": {
       const added = addInstall(project, problem, steps, (pip) => `${pip} install "keras<2.4"`);
       return added && { description: "Added a step that limits keras to a version that fits the older TensorFlow.", files: added };
