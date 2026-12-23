@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, isErrorLine } from "./diagnose";
-import { afterCut, fixRound } from "./engine";
+import { afterCut, fixRound, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { type Project, proposeFix } from "./fix";
 import { readGuide } from "./guide";
+import { Container, Downloads, MACHINES } from "./machine";
+import type { Run } from "./store";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
 const names = (markdown: string) => read(markdown).map((s) => s.name);
@@ -246,6 +248,8 @@ describe("fixing a guide", () => {
     expect(afterCut(missing, null)).toBe(missing);
     const other = why("RuntimeError: shapes do not match");
     expect(afterCut(other, { name: "Run train.py" })).toBe(other);
+    const script = why("python: can't open file '/home/dev/sample.py': [Errno 2] No such file or directory");
+    expect(afterCut(script, { name: "Run train.py" })).toBe(script);
   });
 
   it("moves system packages from Python 2 to Python 3", () => {
@@ -256,6 +260,76 @@ describe("fixing a guide", () => {
   it("leaves an unknown error alone", () => {
     expect(fix(block("python3 a.py"), "a.py", "RuntimeError: shapes do not match")).toBeNull();
   });
+});
+
+describe("a step that needs a file from a command we stopped", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const missing = "FileNotFoundError: [Errno 2] No such file or directory: 'out/model.pt'";
+
+  /** Training never ends by itself. Sampling fails until the second training run has made the file. */
+  async function follow(second: "ready" | "passed" | "failed" | "timeout", then?: string) {
+    const steps = read(block("cd sub\npython train.py\npython sample.py"));
+    const ran: [string, number][] = [];
+    let trained = false;
+    let count = 0;
+    const machine = {
+      state: 0,
+      exec: vi.fn(async (command: string, _limit: number, onLine: (text: string) => void) => {
+        ran.push([command, machine.state]);
+        machine.state = ++count;
+        if (command.includes("train.py")) return "timeout";
+        if (!command.includes("sample.py") || (trained && !then)) return "passed";
+        onLine(trained ? then! : missing);
+        return "failed";
+      }),
+      fullPath: async (file: string) => `/home/dev/${file}`,
+      execUntil: vi.fn(async (_file: string, command: string) => {
+        ran.push([command, machine.state]);
+        machine.state = ++count;
+        trained = second === "ready" || second === "passed";
+        return second;
+      }),
+      remove: async () => {},
+    };
+    vi.spyOn(Container, "start").mockResolvedValue(machine as unknown as Container);
+    const run = { events: [], startedAt: Date.now(), listeners: new Set() } as unknown as Run;
+    const project: Project = { guidePath: "README.md", files: {}, tree: [] };
+    const problem = await testMachine(run, {} as Downloads, 0, project, project, steps, MACHINES[0], new Map());
+    const log = run.events.flatMap((e) => (e.type === "log" && e.step === steps.at(-1)!.id ? [e.text] : []));
+    return { problem, log, machine, train: ran.filter(([c]) => c.includes("train.py")), sample: ran.filter(([c]) => c.includes("sample.py")) };
+  }
+
+  it.each(["ready", "passed"] as const)("runs that command again, says so, and tries the step again (%s)", async (second) => {
+    const { problem, log, machine, train, sample } = await follow(second);
+    expect(problem).toBeNull();
+    expect(machine.execUntil).toHaveBeenCalledWith("/home/dev/out/model.pt", "python train.py", 900, expect.any(Function));
+    // Both runs of a command start in the same folder with the same variables.
+    expect(train[1]).toEqual(train[0]);
+    expect(sample[1]).toEqual(sample[0]);
+    expect(log.join("\n")).toMatch(/out\/model\.pt is not there yet, because we stopped "Run train\.py" after 3 minutes[^]*Trying this step again/);
+  });
+
+  it.each([["timeout", /had not made the file after 15 minutes/], ["failed", /stopped with an error/]] as const)(
+    "stays untested when the second run does not make the file (%s)", async (second, cause) => {
+      const { problem, sample } = await follow(second);
+      expect(problem!.diagnosis).toMatchObject({ kind: "untested", cause: expect.stringMatching(cause) });
+      expect(sample).toHaveLength(1);
+    });
+
+  it("reports a real error of the step, and repeats the command only once", async () => {
+    expect((await follow("ready", "RuntimeError: shapes do not match")).problem!.diagnosis).toMatchObject({ kind: "unknown", text: "RuntimeError: shapes do not match" });
+    const { problem, machine } = await follow("ready", missing);
+    expect(problem!.diagnosis.kind).toBe("untested");
+    expect(machine.execUntil).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("gives pip the same downloads with and without sudo, and never those of another run", () => {
+  const folders = (downloads: Downloads) => downloads.mounts.filter((m) => m !== "--volume").map((m) => m.split(":"));
+  const [[dev, devPath], [root, rootPath]] = folders(new Downloads());
+  expect([devPath, rootPath]).toEqual(["/home/dev/.cache/pip", "/root/.cache/pip"]);
+  expect(dev).toBe(root);
+  expect(folders(new Downloads())[0][0]).not.toBe(dev);
 });
 
 describe("reporting problems over several attempts", () => {

@@ -21,6 +21,8 @@ const MAX_FIXES = 4;
 const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 /** Training examples can run for days. Working for this long without an error counts as working. */
 const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
+/** The longer limit for a second run, when a later step needs a file that the first one had not made yet. */
+const REPEAT_LIMIT = RUN_LIMIT * 5;
 
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
 export async function fetchProject(repo: string, commit?: string): Promise<Project & { commit: string }> {
@@ -201,23 +203,53 @@ function bestAttempt(run: Run): number {
   return works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
 }
 
+/** A demo or training command that we stopped before it was done */
+interface CutShort {
+  name: string;
+  command: string;
+  /** The state of the shell just before the command */
+  state: number;
+  /** How its second, longer run ended. A command gets only one. */
+  repeated?: string;
+}
+
 /** A file that is missing because we stopped the command that would have made it is not the guide's fault. */
-export function afterCut(found: Diagnosis, cutShort: { name: string } | null): Diagnosis {
-  if (!cutShort || found.rule !== "missing-file") return found;
+export function afterCut(found: Diagnosis, cutShort: Pick<CutShort, "name" | "repeated"> | null): Diagnosis {
+  // Training makes models and data. A script that is missing was never there.
+  if (!cutShort || found.rule !== "missing-file" || /\.(py|sh)$/.test(found.subject ?? "")) return found;
   return {
     kind: "untested",
     rule: "other",
     title: `${found.title.replace(/ does not exist$/, "")} was not ready yet`,
-    cause: `We stopped "${cutShort.name}" early to save time, and this step may need the file it makes at the end.`,
+    cause: `We stopped "${cutShort.name}" early to save time, and this step may need the file it makes at the end.${cutShort.repeated ? ` ${cutShort.repeated}` : ""}`,
     fix: "Test it with a longer time limit.",
     text: found.text,
   };
 }
 
+/** Runs the command that was cut short once more, until it has made the file. Returns true if the file is there now. */
+async function finishCut(container: Container, cut: CutShort, file: string, write: (level: LogLevel, text: string) => void): Promise<boolean> {
+  const minutes = REPEAT_LIMIT / 60;
+  const here = container.state;
+  const full = await container.fullPath(file);
+  write("output", `${file} is not there yet, because we stopped "${cut.name}" after ${RUN_LIMIT / 60} minutes. Running that command again for up to ${minutes} minutes, until the file is there.`);
+  write("command", cut.command);
+  container.state = cut.state;
+  const outcome = await container.execUntil(full, cut.command, REPEAT_LIMIT, (text) => write(isErrorLine(text) ? "error" : "output", text));
+  container.state = here;
+  const done = outcome === "ready" || outcome === "passed";
+  cut.repeated =
+    outcome === "failed" ? "When we ran it again for longer, it stopped with an error."
+    : outcome === "timeout" ? `It had not made the file after ${minutes} minutes of a second run either.`
+    : "It ran again for longer.";
+  write("output", done ? `"${cut.name}" ${outcome === "ready" ? "has made the file, so it was stopped here" : "ran to its end"}. Trying this step again.` : cut.repeated);
+  return done;
+}
+
 type MachineProblem = Problem & { machine: string };
 
 /** Follows the steps on one fresh machine. Returns the problem that stopped it, or null if all steps worked. */
-async function testMachine(
+export async function testMachine(
   run: Run,
   downloads: Downloads,
   attempt: number,
@@ -229,7 +261,7 @@ async function testMachine(
 ): Promise<MachineProblem | null> {
   let container: Container | null = null;
   /** The last demo or training command we stopped before it was done */
-  let cutShort: GuideStep | null = null;
+  let cutShort: CutShort | null = null;
   const output: Outcome["output"] = [];
   try {
     for (const step of steps) {
@@ -252,17 +284,30 @@ async function testMachine(
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;
           // Many guides leave out sudo for apt. A reader adds it, so a missing sudo is not a fault.
           const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
-          const outcome = await container.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+          const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+          const state = container.state;
+          /** Where the last try of this step begins in the log */
+          let from = 0;
+          let outcome = await follow();
+          if (outcome === "failed" && cutShort && !cutShort.repeated) {
+            const missing = diagnose(log, machine.python);
+            if (afterCut(missing, cutShort) !== missing && missing.subject && (await finishCut(container, cutShort, missing.subject, write))) {
+              container.state = state;
+              from = log.length;
+              write("command", command);
+              outcome = await follow();
+            }
+          }
           if (outcome === "passed") continue;
           if (outcome === "timeout" && step.kind === "run") {
             write("success", `Still running without an error after ${limit / 60} minutes, so it was stopped here.`);
-            cutShort = step;
+            cutShort = { name: step.name, command: typed, state };
             continue;
           }
           const found: Diagnosis =
             outcome === "timeout"
               ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${limit / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
-              : afterCut(diagnose(log, machine.python), cutShort);
+              : afterCut(diagnose(log.slice(from), machine.python), cutShort);
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
           return { diagnosis: found, step, command, log, machine: machine.id };

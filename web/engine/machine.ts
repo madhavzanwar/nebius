@@ -46,14 +46,21 @@ const pipIndex = () => process.env.TEST_MACHINE_PIP_INDEX || null;
 /** Fixed addresses for some hosts, as "host=ip,host=ip", for networks that only reach them through a relay. */
 const extraHosts = () => (process.env.TEST_MACHINE_HOSTS ?? "").split(",").filter((pair) => /^[\w.-]+=[\d.]+$/.test(pair));
 
+/** Each machine may use this many CPUs. */
+const CPUS = "2";
+
 const ENV = {
   DEBIAN_FRONTEND: "noninteractive",
   MPLBACKEND: "Agg",
+  // A container still sees every CPU of the host. With one thread for each, PyTorch and NumPy only slow themselves down.
+  OMP_NUM_THREADS: CPUS,
   PIP_DISABLE_PIP_VERSION_CHECK: "1",
   PIP_PROGRESS_BAR: "off",
   PYTHONUNBUFFERED: "1",
   TERM: "dumb",
 };
+
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
 export type Outcome = "passed" | "failed" | "timeout";
 
@@ -62,16 +69,21 @@ export type Outcome = "passed" | "failed" | "timeout";
  * fetch gigabytes again. Never shared between runs: one project's code could tamper with it.
  */
 export class Downloads {
-  private readonly names = ["dev", "root"].map((user) => `${LABEL}-${randomUUID().slice(0, 12)}-${user}`);
+  private readonly name = `${LABEL}-${randomUUID().slice(0, 12)}-pip`;
 
-  /** pip only uses a cache folder that belongs to its user, so sudo needs its own. */
+  /** One folder for pip with and without sudo, because a fix often takes the sudo away. */
   get mounts(): string[] {
-    const [dev, root] = this.names;
-    return ["--volume", `${dev}:/home/dev/.cache/pip`, "--volume", `${root}:/root/.cache/pip`];
+    return ["--volume", `${this.name}:/home/dev/.cache/pip`, "--volume", `${this.name}:/root/.cache/pip`];
   }
 
+  /**
+   * With sudo, pip wants the folder to belong to root. Without it, being allowed to write is enough.
+   * Another machine may be moving files in there at the same time, so an error here means nothing.
+   */
+  static readonly open = "chown root:root /root/.cache/pip; chmod -R a+rwX /root/.cache/pip 2>/dev/null; true";
+
   async remove(): Promise<void> {
-    await run("docker", ["volume", "rm", "--force", ...this.names]).catch(() => {});
+    await run("docker", ["volume", "rm", "--force", this.name]).catch(() => {});
   }
 }
 
@@ -79,12 +91,16 @@ export class Downloads {
 export class Container {
   private constructor(private readonly name: string) {}
 
+  /** The folder and variables that the next command starts with. Set it to an earlier value to go back. */
+  state = 0;
+  private lastState = 0;
+
   static async start(machine: TestMachine, downloads: Downloads): Promise<Container> {
     const name = `${LABEL}-${randomUUID().slice(0, 12)}`;
     const ca = extraCa();
     await run("docker", [
       "run", "--detach", "--rm", "--init", "--name", name, "--label", LABEL,
-      "--memory", "6g", "--cpus", "2", "--pids-limit", "2048",
+      "--memory", "6g", "--cpus", CPUS, "--pids-limit", "2048",
       ...downloads.mounts,
       ...extraHosts().flatMap((pair) => ["--add-host", pair.replace("=", ":")]),
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
@@ -93,6 +109,7 @@ export class Container {
       machine.image, "sleep", "7200",
     ]);
     const container = new Container(name);
+    await run("docker", ["exec", "--user", "root", name, "sh", "-c", Downloads.open]);
     const index = pipIndex();
     const pipConf = [
       "[global]",
@@ -109,10 +126,15 @@ export class Container {
    * Runs one command as a user would type it. The folder and exported variables carry over to
    * the next command, so `cd` and activating an environment work as they do in a terminal.
    */
-  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string): Promise<Outcome> {
+  exec(command: string, limitSeconds: number, onLine: (text: string) => void, input?: string, watcher?: string): Promise<Outcome> {
+    const from = `/tmp/.shell-state-${this.state}`;
+    this.state = ++this.lastState;
+    const to = `/tmp/.shell-state-${this.state}`;
     const script = [
-      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > /tmp/.shell-state; exit $code' EXIT`,
-      "[ -f /tmp/.shell-state ] && . /tmp/.shell-state",
+      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > ${to}; ${watcher ? "kill $watcher 2>/dev/null; " : ""}exit $code' EXIT`,
+      // The copy stays in use when the command is killed before it can write its own.
+      `[ -f ${from} ] && cp ${from} ${to} && . ${from}`,
+      ...(watcher ? [`{ ${watcher}; } >/dev/null 2>&1 & watcher=$!; disown`] : []),
       command,
     ].join("\n");
     return new Promise((resolve, reject) => {
@@ -146,6 +168,33 @@ export class Container {
         if (code === 137 && Date.now() - started < limitSeconds * 1000) onLine("Killed");
       });
     });
+  }
+
+  /** The full path of a file as the next command would find it */
+  async fullPath(file: string): Promise<string> {
+    let full = "";
+    await this.exec(`realpath -m -- ${quote(file)}`, 30, (line) => (full = line));
+    return full;
+  }
+
+  /**
+   * Runs a command and stops it once `file` is there and no longer grows. The answer is then "ready".
+   * A file that appears just before the limit still gets a minute to be written completely.
+   */
+  async execUntil(file: string, command: string, limitSeconds: number, onLine: (text: string) => void): Promise<Outcome | "ready"> {
+    const size = `$(du -sb -- ${quote(file)} | cut -f1)`;
+    // The parent of the shell is `timeout`, which passes the signal on to everything the command started.
+    const watcher = [
+      "SECONDS=0; rm -f /tmp/.file-ready",
+      `until [ -s ${quote(file)} ]; do [ $SECONDS -lt ${limitSeconds} ] || kill $PPID; sleep 1; done`,
+      `until old=${size}; sleep 5; [ "$old" = "${size}" ]; do :; done`,
+      "touch /tmp/.file-ready; kill $PPID",
+    ].join("; ");
+    const started = Date.now();
+    const outcome = await this.exec(command, limitSeconds + 60, onLine, undefined, watcher);
+    if (outcome === "passed") return outcome;
+    if ((await this.exec("[ -e /tmp/.file-ready ]", 30, () => {})) === "passed") return "ready";
+    return Date.now() - started >= limitSeconds * 1000 ? "timeout" : "failed";
   }
 
   /** Pictures that appeared in the home folder since `mark` was called. */
