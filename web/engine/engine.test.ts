@@ -41,6 +41,12 @@ describe("reading a guide", () => {
     expect(readGuide(block("$ git clone https://github.com/acme/Tiny-Model\n$ cd Tiny-Model/PATH_TO_PROJECT\n$ python main.py"), "acme/Tiny-Model", "c")).toBeNull();
   });
 
+  it("finds the environment that the guide makes next to its first command", () => {
+    const guide = `# Get it\n${block("git clone https://github.com/acme/Tiny-Model && cd Tiny-Model")}\n# Use it\n${block('python3 -m venv .venv\nsource .venv/bin/activate\npip install "uv<0.7"\npip3 install torch')}\n${block("python3 a.py")}`;
+    expect(names(guide)).toEqual(["Clone the project", "Create environment", "Install torch", "Run a.py"]);
+    expect(read(guide)[1].commands).toEqual(["python3 -m venv .venv", "source .venv/bin/activate", 'pip install "uv<0.7"']);
+  });
+
   it("reads commands and package lists that are marked as Python", () => {
     expect(read(`${block("# python==3.9\ntorch==2.2.2\nseaborn", "python")}\n${block("pip install -r requirements.txt", "python")}`).at(-1)!.commands).toEqual(["pip install -r requirements.txt"]);
   });
@@ -422,6 +428,11 @@ describe("fixing a guide", () => {
     expect(fix(once!.after["README.md"], "python train.py", log)).toBeNull();
     const pinned = fix(`${block("pip install tensorflow==1.12.0")}\n${block("python train.py")}`, "pip install tensorflow==1.12.0", "ERROR: No matching distribution found for tensorflow==1.12.0");
     expect(pinned!.after["README.md"]).toContain('pip install "protobuf<3.21"\npip install tensorflow==1.12.0');
+  });
+
+  it("goes back to Python 3.8 for code that TensorFlow 2.4 broke", () => {
+    const fixed = fix(`${block("pip3 install tiny-model")}\n${block("import tiny", "python")}`, "python3 - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE", "ImportError: cannot import name 'multi_gpu_model' from 'tensorflow.keras.utils' (/x/__init__.py)");
+    expect(fixed!.after["README.md"]).toContain('uv venv --seed --python 3.8 .venv-py38\nsource .venv-py38/bin/activate\npip install "tensorflow<2.4" "protobuf<3.21"\npip3 install tiny-model');
   });
 
   it("translates the package names of conda in a list for pip", () => {

@@ -293,16 +293,19 @@ function newEnvironment(project: Project, steps: GuideStep[], version: string, u
   );
 }
 
-/**
- * TensorFlow 1 came out for Python 3.7 at the latest. Newer versions of uv no longer bring that one along.
- * Without a limit, pip would add a protobuf that TensorFlow 1 cannot use.
- */
-function useTensorflow1(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+/** The last Python that has these old versions of TensorFlow. Newer versions of uv no longer bring Python 3.7 along. */
+const OLD_TENSORFLOW = {
+  "tensorflow-1": { name: "TensorFlow 1", limit: "tensorflow<2", python: "3.7", uv: '"uv<0.7"', pin: /\btensorflow(-gpu)?\s*==\s*1\./ },
+  "tensorflow-2.3": { name: "TensorFlow 2.3", limit: "tensorflow<2.4", python: "3.8", uv: "uv", pin: /\btensorflow(-gpu)?\s*==\s*2\.[0-3]\b/ },
+};
+
+/** Without a limit, pip would add a protobuf that an old TensorFlow cannot use. */
+function useOldTensorflow(project: Project, steps: GuideStep[], rule: keyof typeof OLD_TENSORFLOW): Fix | null {
   if (guidePython(steps) || ownPython(steps)) return null;
-  const pinned = Object.entries(project.files).some(([path, text]) => (isRequirements(path) || path === project.guidePath) && /\btensorflow(-gpu)?\s*==\s*1\./.test(text));
-  const packages = `${pinned ? "" : '"tensorflow<2" '}"protobuf<3.21"`;
-  const text = newEnvironment(project, steps, "3.7", '"uv<0.7"', [`pip install ${packages}`]);
-  return text ? { description: `Created the environment with Python 3.7, which uv installs, and installed ${pinned ? "a protobuf that fits TensorFlow 1" : "TensorFlow 1"} there first.`, files: { [project.guidePath]: text }, python: "3.7" } : null;
+  const { name, limit, python, uv, pin } = OLD_TENSORFLOW[rule];
+  const pinned = Object.entries(project.files).some(([path, text]) => (isRequirements(path) || path === project.guidePath) && pin.test(text));
+  const text = newEnvironment(project, steps, python, uv, [`pip install ${pinned ? "" : `"${limit}" `}"protobuf<3.21"`]);
+  return text ? { description: `Created the environment with Python ${python}, which uv installs, and installed ${pinned ? `a protobuf that fits ${name}` : name} there first.`, files: { [project.guidePath]: text }, python } : null;
 }
 
 /** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
@@ -449,7 +452,8 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
     }
 
     case "tensorflow-1":
-      if (!guidePython(steps)) return useTensorflow1(project, problem, steps);
+    case "tensorflow-2.3":
+      if (!guidePython(steps)) return useOldTensorflow(project, steps, rule);
       // With the right Python, the pin may still name a release that was never made for it.
     // falls through
     case "no-version": {

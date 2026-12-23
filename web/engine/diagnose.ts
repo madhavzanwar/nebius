@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "no-set" | "other";
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -169,6 +169,16 @@ const RULES: Rule[] = [
       title: "The guide needs setuptools but never installs it",
       cause: `New environments on Python ${python} come without a usable ${m[1]}.`,
       fix: "Install with pip install . in place of setup.py, or install setuptools first.",
+    }),
+  },
+  {
+    pattern: /cannot import name '(multi_gpu_model)' from '(?:tensorflow\.)?keras\.utils/,
+    kind: "guide",
+    name: "tensorflow-2.3",
+    explain: (m, python) => ({
+      title: "The project needs TensorFlow 2.3 or older",
+      cause: `The code uses ${m[1]}, which TensorFlow 2.4 removed. Older versions exist only for Python 3.8 and older, and this machine has Python ${python}.`,
+      fix: "Create the environment with Python 3.8, and install TensorFlow 2.3 there.",
     }),
   },
   {

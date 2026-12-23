@@ -447,6 +447,11 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   ];
 
   const belongsToEnv = (c: Command) => c.kind === "env" || ENV_TOOL.test(c.text);
+  // The guide may make its environment in the section that also runs the project.
+  if (!setup.some((c) => c.kind === "env") && run.some((c) => c.kind === "env")) {
+    setup.push(...run.filter(belongsToEnv));
+    run.splice(0, run.length, ...run.filter((c) => !belongsToEnv(c)));
+  }
   const env = setup.some((c) => c.kind === "env") ? setup.filter(belongsToEnv).map((c) => c.text) : [];
   if (env.length > 0) steps.push({ name: "Create environment", kind: "setup", commands: env });
   // `sudo pip` and `pip --user` install outside environments, so an extra one would hide or refuse them.
