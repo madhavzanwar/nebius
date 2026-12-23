@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, isErrorLine } from "./diagnose";
-import { afterCut, fixRound } from "./engine";
+import { diagnose, diagnoseTimeout, failedDownload, isErrorLine } from "./diagnose";
+import { afterCut, fixRound, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
-import { type Project, proposeFix } from "./fix";
-import { readGuide } from "./guide";
+import { isStale, pinsOf, type Project, proposeFix } from "./fix";
+import { forMachine, guidePython, packageName, readGuide, withImport } from "./guide";
+import { Container, Downloads, isDownloading, MACHINES } from "./machine";
+import { choosePython, fits, namedPythons } from "./python";
+import type { Run } from "./store";
 
 const read = (markdown: string) => readGuide(markdown, "acme/Tiny-Model", "abc123")!;
 const names = (markdown: string) => read(markdown).map((s) => s.name);
@@ -92,6 +95,60 @@ describe("reading a guide", () => {
     expect(read(guide)[4].commands).toEqual(["cd tiny-1.0", "make"]);
   });
 
+  it("uses the guide's own CPU commands on a machine without a GPU, and says so", () => {
+    const guide = ["python data/prepare.py", "python train.py small.py", "python sample.py --out=x", "python train.py big.py --device=cpu", "python train.py small.py --device=cpu --steps=9", "python sample.py --out=x --device=cpu"].map((c) => block(c)).join("\nor:\n");
+    const commands = (gpu: string | null) => forMachine(read(guide), { gpu }).slice(2).flatMap((s) => s.commands);
+    expect(commands("L40S")).toEqual(["python data/prepare.py", "python train.py small.py", "python sample.py --out=x"]);
+    expect(commands(null)).toEqual(["python data/prepare.py", "python train.py small.py --device=cpu --steps=9", "python sample.py --out=x --device=cpu"]);
+    expect(forMachine(read(guide), { gpu: null })[3].note).toContain("With a GPU it is: python train.py small.py");
+    expect(forMachine(read(guide), { gpu: "L40S" })[3].note).toBeUndefined();
+  });
+
+  it("changes no command that the guide does not also show for a CPU", () => {
+    const guide = block("python train.py --lr=1\npython -m tiny.other --cpu\npython eval.py --device cpu");
+    expect(forMachine(read(guide), { gpu: null }).slice(2).flatMap((s) => s.commands)).toEqual(["python train.py --lr=1", "python -m tiny.other --cpu"]);
+  });
+
+  it("runs a Python example together with the ones it continues", () => {
+    const guide = `${block("pip install tiny-model")}\n${block("from tiny import Model\nm = Model()", "python")}\n${block("# m again\nm.train()", "python")}`;
+    const [, second] = read(guide).slice(-2);
+    expect(second.commands[0]).toContain("m = Model()\n# The guide's next example:\n# m again\nm.train()");
+    expect(second.note).toMatch(/continues the one before/);
+    const apart = `${block("import tiny\nm = 1", "python")}\n${block("import tiny\n# not m\nprint('m')", "python")}`;
+    expect(read(apart).at(-1)!.commands[0]).toBe("python3 - <<'END_OF_EXAMPLE'\nimport tiny\n# not m\nprint('m')\nEND_OF_EXAMPLE");
+  });
+
+  it("skips a Windows program, because the machines run Ubuntu", () => {
+    const guide = `${block("pip install torch")}\n## Windows\n${block("./tiny.exe -i a.jpg")}\n## Python\n${block("python a.py")}`;
+    expect(names(guide).slice(2)).toEqual(["Install torch", "Run a.py"]);
+  });
+
+  it("installs the published package once, and says which extras it left out", () => {
+    const guide = `${["pip install tiny-learn", "pip install tiny-learn[plot]", "pip install tiny-learn", "wget https://x.org/v1.zip\nunzip v1.zip\nrm v1.zip\ncd tiny-1", "python -m pip install -e ."].map((c) => block(c, "bash")).join("\n")}\n${block("import tiny", "python")}`;
+    const steps = readGuide(guide, "acme/tiny", "abc", "tiny-learn")!;
+    expect(steps.map((s) => s.name)).toEqual(["Start in an empty folder", "Create environment", "Install tiny-learn", "Run the example code"]);
+    expect(steps[2].note).toContain("tiny-learn[plot]");
+    // A script needs the source, so both installs stay.
+    expect(readGuide(`${guide}\n${block("python train.py")}`, "acme/tiny", "abc", "tiny-learn")!.map((s) => s.name)).toContain("Install the project");
+  });
+
+  it("finds the name a project has on PyPI", () => {
+    expect(packageName({ "pyproject.toml": '[project]\nname = "tiny-learn"\n[[project.maintainers]]\nname = "Someone"' })).toBe("tiny-learn");
+    expect(packageName({ "setup.py": "setup(\n  name='tiny')" })).toBe("tiny");
+    expect(packageName({ "pyproject.toml": '[tool.x]\nname = "other"' })).toBeUndefined();
+  });
+
+  it("imports the project when its guide only installs, and leaves other guides alone", () => {
+    const install = read(block("pip install -r requirements.txt"));
+    const tree = ["tiny_model/__init__.py", "tiny_model/nn/__init__.py", "extra/__init__.py", "tests/__init__.py"];
+    const last = withImport(install, "acme/Tiny-Model", tree)!.at(-1)!;
+    expect(last).toMatchObject({ id: "s4", kind: "run", commands: ['python3 -c "import tiny_model"'], note: expect.stringContaining("This step is ours") });
+    expect(withImport(install, "acme/other", ["src/core/__init__.py", "docs/__init__.py"])!.at(-1)!.name).toBe("Import core");
+    expect(withImport(install, "acme/other", tree)).toBe(install);
+    const runs = read(block("pip install x\npython a.py"));
+    expect(withImport(runs, "acme/Tiny-Model", tree)).toBe(runs);
+  });
+
   it("returns null when there is nothing to run", () => {
     expect(readGuide("# Hello\nJust text.", "a/b", "c")).toBeNull();
   });
@@ -114,6 +171,11 @@ describe("explaining a failure", () => {
     ["bash: line 3: ffmpeg: command not found", "guide", "The guide never installs ffmpeg"],
     ["ModuleNotFoundError: No module named 'annoy.annoylib'", "unknown", "annoy has no part called annoylib"],
     ["src/args.cc:474:3: error: 'uint64_t' was not declared in this scope", "unknown", "The C++ code does not build with this compiler"],
+    ["ModuleNotFoundError: No module named 'torchvision.transforms.functional_tensor'", "guide", "The code does not match the installed torchvision"],
+    ["RuntimeError: Numpy is not available", "guide", "An installed package does not work with NumPy 2"],
+    ["cause: error sending request for url (https://github.com/x/cpython-3.8.tar.gz)", "untested", "Could not reach github.com"],
+    ["RuntimeError: Cannot install on Python version 3.12.3; only versions >=3.8,<3.12 are supported.", "guide", "A package does not support Python 3.12"],
+    ["ERROR: Package 'tiny' requires a different Python: 3.12.3 not in '<3.11,>=3.7'", "guide", "A package does not support Python 3.12"],
     ["RuntimeError: shapes do not match", "unknown", "This step stopped with an error"],
   ])("%s", (line, kind, title) => {
     expect(why("Some output", line)).toMatchObject({ kind, title, text: line });
@@ -124,6 +186,34 @@ describe("explaining a failure", () => {
       "HTTPSConnectionPool(host='download.pytorch.org', port=443): Max retries exceeded",
       "ERROR: No matching distribution found for torch",
     ).title).toBe("Could not reach download.pytorch.org");
+  });
+
+  it("notices a download that a script went on without", () => {
+    const log = (...lines: string[]) => lines.map((text) => ({ level: "output" as const, text }));
+    const refused = log("Connecting to data.example.org (data.example.org)|1.2.3.4|:443... connected.", "Unable to establish SSL connection.", "Epoch 1");
+    expect(failedDownload(refused)).toMatchObject({ kind: "untested", title: "Could not reach data.example.org", text: "Unable to establish SSL connection." });
+    expect(failedDownload(log("2026-12-22 18:06:09 ERROR 404: Not Found."))).toMatchObject({ kind: "guide", title: "A download no longer exists" });
+    expect(failedDownload(log("Saving to: 'data.zip'", "Epoch 1, error 0.4"))).toBeNull();
+  });
+
+  it("tells a download in progress from training and from a complete download", () => {
+    const lines = ["Fetching model:  45%|####5     | 224M/498M [00:50<01:00, 4.51Mb/s]", " 315000K .......... .......... .......... 98% 5.10M 1s", "Fetching model: 100%|##########| 498M/498M [01:50<00:00, 4.51Mb/s]", "vocab.bpe: 457kb [00:00, 3.86Mb/s]", " 45%|####5     | 45/100 [00:50<01:00, 1.1it/s]", "Epoch 1: 45% done"];
+    expect(lines.map(isDownloading)).toEqual([true, true, false, false, false, false]);
+  });
+
+  it("quotes the real error of a failed build, not pip's summary", () => {
+    expect(why("ValueError: no compiler", "error: metadata-generation-failed").text).toBe("ValueError: no compiler");
+    expect(why("error: metadata-generation-failed").text).toBe("error: metadata-generation-failed");
+  });
+
+  it("tells a search without an end from an install that is only slow", () => {
+    const slow = [{ level: "output" as const, text: "Downloading torch (800 MB)" }];
+    expect(diagnoseTimeout(slow, "pip install torch", 30, "3.10")).toMatchObject({ kind: "untested", title: "This step took too long" });
+    const text = "INFO: pip is still looking at multiple versions of numba to determine which version is compatible with other requirements. This could take a while.";
+    const trying = { level: "output" as const, text: "  Downloading numba-0.49.0.tar.gz (2 MB)" };
+    expect(diagnoseTimeout([{ level: "output", text }, trying], "pip install -r requirements.txt", 30, "3.10")).toMatchObject({ kind: "guide", rule: "no-set", text });
+    // pip had made its choice, so only the download was slow.
+    expect(diagnoseTimeout([{ level: "output", text }, trying, ...slow], "pip install -r requirements.txt", 30, "3.10").kind).toBe("untested");
   });
 
   it("marks only real error lines", () => {
@@ -222,6 +312,43 @@ describe("fixing a guide", () => {
     expect(fixed.after["requirements.txt"]).toBe('numpy==1.24.1; python_version < "3.12"\nnumpy>=1.24.1; python_version >= "3.12" # the model\nnumpy-stl==1.24.1\n');
   });
 
+  it("loosens every pin that is too old in one go, from the oldest Python that needs it", () => {
+    const list = "numpy == 1.19.4\ngym==0.21.0\ntorch == 1.8.0\n";
+    const project: Project = { guidePath: "README.md", files: { "README.md": block("pip install -r requirements.txt"), "requirements.txt": list }, tree: [] };
+    const problem = (python: string) => {
+      const log = [{ level: "error" as const, text: "ERROR: No matching distribution found for torch==1.8.0" }];
+      return { diagnosis: diagnose(log, python), step: read(project.files["README.md"]).at(-1)!, command: "pip install -r requirements.txt", log, stale: ["numpy==1.19.4", "torch==1.8.0"] };
+    };
+    const first = proposeFix(project, problem("3.10"), [])!;
+    const wanted = 'numpy==1.19.4; python_version < "3.10"\nnumpy>=1.19.4; python_version >= "3.10"\ngym==0.21.0\ntorch==1.8.0; python_version < "3.10"\ntorch>=1.8.0; python_version >= "3.10"\n';
+    expect(first.files["requirements.txt"]).toBe(wanted);
+    const after = { ...project, files: { ...project.files, ...first.files } };
+    expect(proposeFix(after, problem("3.12"), [])).toBeNull();
+    const other = proposeFix(project, problem("3.12"), [])!;
+    expect(proposeFix({ ...project, files: { ...project.files, ...other.files } }, problem("3.10"), [])!.files["requirements.txt"]).toBe(wanted);
+    expect(pinsOf("pip install -r requirements.txt", project.files).map((p) => p.name)).toEqual(["numpy", "gym", "torch"]);
+    expect(pinsOf("python train.py", project.files)).toEqual([]);
+  });
+
+  it("calls a pin too old only when pip has newer ready-made files and none for that version", () => {
+    const list = (versions: string) => `ERROR: Could not find a version that satisfies the requirement numpy==0 (from versions: ${versions})`;
+    expect(isStale("1.19.4", list("1.21.2, 1.22.0rc1, 1.26.0"))).toBe(true);
+    expect(isStale("1.26.0", list("1.21.2, 1.26.0"))).toBe(false);
+    expect(isStale("0.21.0", list("none"))).toBe(false);
+  });
+
+  it("changes a pin that is written with spaces", () => {
+    const error = "ERROR: Could not find a version that satisfies the requirement torch==1.8.0 (from versions: 1.11.0, 2.0.0)\nERROR: No matching distribution found for torch==1.8.0";
+    expect(fix(block("pip install -r requirements.txt"), "pip", error, { "requirements.txt": "torch == 1.8.0\n" })!.after["requirements.txt"]).toBe("torch==1.11.0\n");
+  });
+
+  it("finds the pin that failed when an older pip builds it with setup.py", () => {
+    expect(why(
+      "Collecting llvmlite==0.32.1", "  Downloading llvmlite-0.32.1.tar.gz (104 kB)", "Collecting gym", "  Downloading gym-0.26.2.tar.gz (721 kB)",
+      "  error: subprocess-exited-with-error", "  × Running setup.py install for llvmlite did not run successfully.", "      FileNotFoundError: [Errno 2] No such file or directory: 'llvm-config'",
+    )).toMatchObject({ rule: "old-pin", subject: "llvmlite==0.32.1" });
+  });
+
   it("does not blame the pin when a system header is missing, or when nothing was pinned", () => {
     expect(why(...failedBuild.split("\n").slice(0, 3), "x.c:3: fatal error: portaudio.h: No such file or directory").rule).toBe("missing-header");
     expect(why(...failedBuild.replace("==1.24.1", "").split("\n")).rule).toBe("removed-module");
@@ -240,12 +367,21 @@ describe("fixing a guide", () => {
     expect(fix(guide, "train.py", error, {}, ["tiny/train.py", "big/train.py"])).toBeNull();
   });
 
+  it("adds the download command that the guide mentions in a sentence, when a data file is missing", () => {
+    const error = "FileNotFoundError: [Errno 2] No such file or directory: './data/a.csv'";
+    const guide = `## Data\n1. Build with: \`make init\`.\n2. Download the data using: \`make dataset\`.\n## Usage\n${block("python train.py")}`;
+    expect(fix(guide, "train.py", error)!.commands.slice(-2)).toEqual(["make dataset", "python train.py"]);
+    expect(fix(guide.replace("Download", "Get"), "train.py", error)).toBeNull();
+  });
+
   it("does not blame the guide for a file that a stopped training run had not saved yet", () => {
     const missing = why("FileNotFoundError: [Errno 2] No such file or directory: 'names/model.pt'");
     expect(afterCut(missing, { name: "Run train.py" })).toMatchObject({ kind: "untested", title: "model.pt was not ready yet" });
     expect(afterCut(missing, null)).toBe(missing);
     const other = why("RuntimeError: shapes do not match");
     expect(afterCut(other, { name: "Run train.py" })).toBe(other);
+    const script = why("python: can't open file '/home/dev/sample.py': [Errno 2] No such file or directory");
+    expect(afterCut(script, { name: "Run train.py" })).toBe(script);
   });
 
   it("moves system packages from Python 2 to Python 3", () => {
@@ -253,8 +389,203 @@ describe("fixing a guide", () => {
     expect(fixed.commands.at(-1)).toBe("apt-get install -y python3-setuptools python3-pip");
   });
 
+  it("builds from the clone that the guide also shows when an old release does not compile", () => {
+    const release = "$ wget https://github.com/acme/Tiny-Model/archive/v0.9.zip\n$ unzip v0.9.zip\n$ cd Tiny-Model-0.9\n$ make";
+    const other = "$ git clone https://github.com/acme/Tiny-Model.git\n$ cd Tiny-Model\n$ pip install .";
+    const error = "src/a.cc:4:3: error: 'uint64_t' does not name a type";
+    const fixed = fix(`## Build\n${block(release)}\n## Python\n${block(other)}`, "make", error)!;
+    expect(fixed.after["README.md"]).toBe(`## Build\n${block("$ git clone https://github.com/acme/Tiny-Model.git\n$ cd Tiny-Model\n$ make")}\n## Python\n${block(other)}`);
+    expect(fixed.commands.at(-1)).toBe("make");
+    expect(fix(block(release), "make", error)).toBeNull();
+    expect(fix(`${block(release)}\n${block(other.replace("acme", "someone"))}`, "make", error)).toBeNull();
+  });
+
+  it("upgrades pip in front of the package that an old pip cannot build", () => {
+    const error = "pkg_resources.ContextualVersionConflict: (b 13.11 (/tmp/b.egg), Requirement.parse('b==13.1.*'), {'a'})\nerror: metadata-generation-failed";
+    expect(fix(block("pip install numpy\npip install tiny_sr"), "tiny_sr", error)!.commands.slice(-3)).toEqual(["pip install numpy", "pip install --upgrade pip", "pip install tiny_sr"]);
+  });
+
+  it("limits a package that dropped a part the code needs, only on the Pythons that have the older version", () => {
+    const error = "ModuleNotFoundError: No module named 'torchvision.transforms.functional_tensor'";
+    const guide = `${block("pip install -r requirements.txt")}\n${block("python a.py")}`;
+    expect(fix(guide, "a.py", error, { "requirements.txt": "torch\ntorchvision\n" })!.after["requirements.txt"]).toBe(
+      'torch\ntorchvision<0.17; python_version < "3.12"\ntorchvision; python_version >= "3.12"\n',
+    );
+    expect(fix(guide, "a.py", "RuntimeError: Numpy is not available")!.commands).toContain('pip install "numpy<2"');
+  });
+
+  it("adds the system libraries that OpenCV needs on a fresh Ubuntu", () => {
+    const guide = `${block("pip install tiny")}\n${block("python a.py")}`;
+    const fixed = fix(guide, "a.py", "ImportError: libxcb.so.1: cannot open shared object file: No such file or directory")!;
+    expect(fixed.commands.slice(-3)).toEqual(["pip install tiny", "sudo apt install -y libgl1 libglib2.0-0", "python a.py"]);
+    expect(fix(guide, "a.py", "ImportError: libgthread-2.0.so.0: cannot open shared object file: No such file or directory")!.commands).toEqual(fixed.commands);
+    expect(fix(fixed.after["README.md"], "a.py", "ImportError: libGL.so.1: cannot open shared object file: No such file or directory")).toBeNull();
+    // A missing NVIDIA library is another problem.
+    expect(fix(guide, "a.py", "ImportError: libcudart.so.11.0: cannot open shared object file: No such file or directory")).toBeNull();
+  });
+
   it("leaves an unknown error alone", () => {
     expect(fix(block("python3 a.py"), "a.py", "RuntimeError: shapes do not match")).toBeNull();
+  });
+});
+
+describe("a step that needs a file from a command we stopped", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const missing = "FileNotFoundError: [Errno 2] No such file or directory: 'out/model.pt'";
+
+  /** Training never ends by itself. Sampling fails until the second training run has made the file. */
+  async function follow(second: "ready" | "passed" | "failed" | "timeout", then?: string) {
+    const steps = read(block("cd sub\npython train.py\npython sample.py"));
+    const ran: [string, number][] = [];
+    let trained = false;
+    let count = 0;
+    const machine = {
+      state: 0,
+      exec: vi.fn(async (command: string, _limit: number, onLine: (text: string) => void) => {
+        ran.push([command, machine.state]);
+        machine.state = ++count;
+        if (command.includes("train.py")) return "timeout";
+        if (!command.includes("sample.py") || (trained && !then)) return "passed";
+        onLine(trained ? then! : missing);
+        return "failed";
+      }),
+      fullPath: async (file: string) => `/home/dev/${file}`,
+      execUntil: vi.fn(async (_file: string, command: string) => {
+        ran.push([command, machine.state]);
+        machine.state = ++count;
+        trained = second === "ready" || second === "passed";
+        return second;
+      }),
+      remove: async () => {},
+    };
+    vi.spyOn(Container, "start").mockResolvedValue(machine as unknown as Container);
+    const run = { events: [], startedAt: Date.now(), listeners: new Set() } as unknown as Run;
+    const project: Project = { guidePath: "README.md", files: {}, tree: [] };
+    const problem = await testMachine(run, {} as Downloads, 0, project, project, steps, MACHINES[0], new Map());
+    const log = run.events.flatMap((e) => (e.type === "log" && e.step === steps.at(-1)!.id ? [e.text] : []));
+    return { problem, log, machine, train: ran.filter(([c]) => c.includes("train.py")), sample: ran.filter(([c]) => c.includes("sample.py")) };
+  }
+
+  it.each(["ready", "passed"] as const)("runs that command again, says so, and tries the step again (%s)", async (second) => {
+    const { problem, log, machine, train, sample } = await follow(second);
+    expect(problem).toBeNull();
+    expect(machine.execUntil).toHaveBeenCalledWith("/home/dev/out/model.pt", "python train.py", 900, expect.any(Function));
+    // Both runs of a command start in the same folder with the same variables.
+    expect(train[1]).toEqual(train[0]);
+    expect(sample[1]).toEqual(sample[0]);
+    expect(log.join("\n")).toMatch(/out\/model\.pt is not there yet, because we stopped "Run train\.py" after 3 minutes[^]*Trying this step again/);
+  });
+
+  it.each([["timeout", /had not made the file after 15 minutes/], ["failed", /stopped with an error/]] as const)(
+    "stays untested when the second run does not make the file (%s)", async (second, cause) => {
+      const { problem, sample } = await follow(second);
+      expect(problem!.diagnosis).toMatchObject({ kind: "untested", cause: expect.stringMatching(cause) });
+      expect(sample).toHaveLength(1);
+    });
+
+  it("reports a real error of the step, and repeats the command only once", async () => {
+    expect((await follow("ready", "RuntimeError: shapes do not match")).problem!.diagnosis).toMatchObject({ kind: "unknown", text: "RuntimeError: shapes do not match" });
+    const { problem, machine } = await follow("ready", missing);
+    expect(problem!.diagnosis.kind).toBe("untested");
+    expect(machine.execUntil).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("gives pip the same downloads with and without sudo, and never those of another run", () => {
+  const folders = (downloads: Downloads) => downloads.mounts.filter((m) => m !== "--volume").map((m) => m.split(":"));
+  const [[dev, devPath], [root, rootPath]] = folders(new Downloads());
+  expect([devPath, rootPath]).toEqual(["/home/dev/.cache/pip", "/root/.cache/pip"]);
+  expect(dev).toBe(root);
+  expect(folders(new Downloads())[0][0]).not.toBe(dev);
+});
+
+describe("choosing another Python", () => {
+  const evidence = (files: Record<string, string>) => ({ current: "3.12", range: "<3.12", worked: [], files });
+
+  it("reads ranges and the versions a project names, but not limits such as 3.6 or newer", () => {
+    expect(["3.7", "3.8", "3.11", "3.12"].filter((v) => fits(v, ">=3.8, <3.12"))).toEqual(["3.8", "3.11"]);
+    expect(namedPythons({ "tox.ini": "[tox]\nenvlist = py36,py38\n" })).toEqual(["3.6", "3.8"]);
+    expect(namedPythons({ ".travis.yml": "python:\n  - \"3.7\"\n  - 3.10\ninstall: x==3.4" })).toEqual(["3.7", "3.10"]);
+    expect(namedPythons({ "README.md": "Tested with Python 3.9.\nIt does not run on Python 3.12.", "environment.yml": "- python=3.7.4" })).toEqual(["3.7", "3.9"]);
+    expect(namedPythons({ "README.md": "Python 3.6+ or Python 3.7 or newer. See version 3.2", "setup.py": "python_requires='>=3.5'" })).toEqual([]);
+  });
+
+  it("prefers a Python that worked, then one the project names, then the closest that fits", () => {
+    const tox = { "tox.ini": "envlist = py36,py38" };
+    expect(choosePython({ ...evidence(tox), worked: ["3.10"] })!.version).toBe("3.10");
+    expect(choosePython(evidence(tox))!.version).toBe("3.8");
+    expect(choosePython(evidence({}))!.version).toBe("3.11");
+    expect(choosePython(evidence({ "setup.py": "    python_requires='>=3.6,<3.10'," }))!.version).toBe("3.9");
+  });
+
+  it("does nothing without evidence that this Python is the problem", () => {
+    expect(choosePython({ ...evidence({}), current: "3.10" })).toBeNull();
+    expect(choosePython({ ...evidence({}), range: undefined })).toBeNull();
+    expect(choosePython({ ...evidence({ "tox.ini": "envlist = py38,py312" }), range: undefined })).toBeNull();
+    expect(choosePython({ ...evidence({ "tox.ini": "envlist = py38" }), range: undefined })!.version).toBe("3.8");
+  });
+
+  const tooNew = "RuntimeError: Cannot install on Python version 3.12.3; only versions >=3.8,<3.12 are supported.";
+  const uv = ["pip install uv", "uv venv --seed --python 3.11 .venv-py311", "source .venv-py311/bin/activate"];
+
+  it("adds it after the environment of the guide, and later steps know the new Python", () => {
+    const fixed = fix(block("$ cd Tiny-Model && python3 -m venv env && source env/bin/activate\n$ pip3 install -r requirements.txt"), "pip3", tooNew)!;
+    expect(fixed.commands).toEqual(["python3 -m venv env", "source env/bin/activate", ...uv, "pip3 install -r requirements.txt"]);
+    expect(guidePython(read(fixed.after["README.md"]))).toBe("3.11");
+    expect(fix(fixed.after["README.md"], "pip3 install -r", tooNew)).toBeNull();
+  });
+
+  it("makes an environment first when the guide has none, and keeps every step", () => {
+    const own = ["python3 -m venv .venv", "source .venv/bin/activate"];
+    expect(fix("## Install\n    $ cd Tiny-Model\n    $ pip install .\n    $ python3 a.py", "pip", tooNew)!.commands).toEqual([...own, ...uv, "pip install .", "python3 a.py"]);
+    const inline = `Do \`pip install tiny\` first.\n\n${block("import tiny", "python")}`;
+    expect(fix(inline, "import tiny", "ModuleNotFoundError: No module named 'imp'")!.commands.slice(0, 6)).toEqual([...own, ...uv, "pip install tiny"]);
+    expect(fix(block("import tiny", "python"), "import tiny", "ModuleNotFoundError: No module named 'imp'")!.commands.slice(0, 5)).toEqual([...own, ...uv]);
+  });
+
+  it("is the last resort, and stays out of installs that go around the environment", () => {
+    const ragged = "ValueError: setting an array element with a sequence. The requested array has an inhomogeneous shape after 1 dimensions.";
+    const guide = `${block("pip install -r requirements.txt")}\n${block("python3 a.py")}`;
+    const first = fix(guide, "a.py", ragged, { "requirements.txt": "numpy\n" })!;
+    expect(first.python).toBeUndefined();
+    expect(fix(guide, "a.py", ragged, { "requirements.txt": first.after["requirements.txt"] })!.python).toBe("3.11");
+    // An error that says nothing about Python never changes it, even when the project names older ones.
+    expect(fix(guide, "a.py", "ModuleNotFoundError: No module named 'some_helper'", { "setup.py": "'Python :: 3.8'," })).toBeNull();
+    expect(fix(block("sudo pip3 install tiny\npython3 a.py"), "a.py", "ModuleNotFoundError: No module named 'imp'")).toBeNull();
+  });
+
+  it("moves the line between old and new versions when the new Python cannot build the old one either", () => {
+    const files = { "requirements.txt": 'numba==0.45.0; python_version < "3.12"\nnumba>=0.45.0; python_version >= "3.12"\n' };
+    const guide = block("pip install -r requirements.txt");
+    const steps = read(guide);
+    const log = ["Collecting numba==0.45.0", "  Using cached numba-0.45.0.tar.gz", "  ERROR: Failed building wheel for numba"].map((text) => ({ level: "output" as const, text }));
+    const problem = { diagnosis: diagnose(log, "3.8"), step: steps.at(-1)!, command: "pip install -r requirements.txt", log };
+    const fixed = proposeFix({ guidePath: "README.md", files: { "README.md": guide, ...files }, tree: [] }, problem, steps)!;
+    expect(fixed.files).toEqual({ "requirements.txt": files["requirements.txt"].replaceAll("3.12", "3.8") });
+  });
+
+  it("reads from pip which Python a missing version needs", () => {
+    const pip = "ERROR: Ignored the following versions that require a different python version: 1.7.3 Requires-Python >=3.7,<3.11; 1.8.0 Requires-Python >=3.8,<3.11\nERROR: Could not find a version that satisfies the requirement scipy==1.8.0 (from versions: 1.7.0)\nERROR: No matching distribution found for scipy==1.8.0";
+    expect(fix(block("pip install scipy==1.8.0"), "scipy", pip)!.python).toBe("3.10");
+  });
+
+  it("uses the Python of the machine that worked, and leaves the other problems for the next test", async () => {
+    const guide = block("pip install -r requirements.txt\npython3 a.py");
+    const project: Project = { guidePath: "README.md", files: { "README.md": guide, "requirements.txt": "numpy==1.24.1\n" }, tree: [] };
+    const steps = read(guide);
+    const step = steps.at(-2)!;
+    const problem = (text: string, machine: string, python: string) => {
+      const log = text.split("\n").map((line) => ({ level: "error" as const, text: line }));
+      return { diagnosis: diagnose(log, python), step, command: step.commands[0], log, machine };
+    };
+    const ask = vi.fn(async () => null);
+    const one = [problem(tooNew, "py312-cpu", "3.12")];
+    expect((await fixRound(project, one, steps, new Findings(), 0, ask)).files["README.md"]).toContain("--python 3.10 ");
+    const pinned = "Collecting numpy==1.24.1\n  Downloading numpy-1.24.1.tar.gz\nerror: metadata-generation-failed";
+    const both = [problem("ERROR: Package 'x' requires a different Python: 3.10.1 not in '<3.10'", "py310-cpu", "3.10"), problem(pinned, "py312-cpu", "3.12")];
+    const next = await fixRound(project, both, steps, new Findings(), 0, ask);
+    expect(next.files["README.md"]).toContain("--python 3.9 ");
+    expect(next.files["requirements.txt"]).toBe("numpy==1.24.1\n");
   });
 });
 
@@ -280,6 +611,15 @@ describe("reporting problems over several attempts", () => {
     ]);
     expect(f.report(1).map((x) => x.behind ?? false)).toEqual([false, false, true]);
     expect(f.report(0).every((x) => x.outcome === "open")).toBe(true);
+  });
+
+  it("names every change that a problem needed", () => {
+    const f = new Findings();
+    f.add(0, seen("A", "m1"));
+    f.applied(0, seen("A", "m1"), "Did A.");
+    f.add(1, seen("A", "m1"));
+    f.applied(1, seen("A", "m1"), "Did B.");
+    expect(f.report(2)[0]).toMatchObject({ outcome: "fixed", fix: "Did A. Did B." });
   });
 
   it("leaves out trouble that a discarded fix caused on a machine that worked", () => {

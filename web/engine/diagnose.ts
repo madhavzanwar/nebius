@@ -1,8 +1,8 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "other";
+  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -10,6 +10,8 @@ export interface Diagnosis {
   subject?: string;
   /** The Python version of the machine, when the fix depends on it */
   python?: string;
+  /** The Python versions that would do, when the error tells */
+  range?: string;
   kind: FindingKind;
   title: string;
   cause: string;
@@ -32,6 +34,14 @@ const PIP_NAMES: Record<string, string> = {
   bs4: "beautifulsoup4", pkg_resources: "setuptools", distutils: "setuptools",
 };
 
+/** Parts that a well-known package dropped: the first version without it, and the first Python that has no older version. */
+export const REMOVED_PARTS: Record<string, { name: string; limit: string; pythonBelow: string }> = {
+  "torchvision.transforms.functional_tensor": { name: "torchvision", limit: "0.17", pythonBelow: "3.12" },
+  "torch._six": { name: "torch", limit: "2.0", pythonBelow: "3.12" },
+};
+/** Old names for Python's own types, which NumPy removed in version 1.24 */
+export const NUMPY_ALIAS = /^(float|int|bool|object|str|complex|long|unicode)$/;
+
 /** The first rule that matches wins, so exact causes come before general ones. */
 const RULES: Rule[] = [
   {
@@ -44,7 +54,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPSConnectionPool\(host=)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:) (?:403|429|5\d\d)\b/i,
+    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPSConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
     kind: "untested",
     explain: (m) => ({
       title: m[1] ? `Could not reach ${m[1]}` : "A download was refused",
@@ -91,6 +101,27 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /ContextualVersionConflict: \(([\w.-]+) /,
+    kind: "guide",
+    name: "old-pip",
+    explain: (m, python) => ({
+      title: "The pip of a new environment is too old for this package",
+      cause: `The package needs others while it is built. The pip that comes with Python ${python} leaves that to setuptools, which picked versions of ${m[1]} that do not fit together.`,
+      fix: "Upgrade pip before the first install.",
+    }),
+  },
+  {
+    pattern: /(?:only versions|requires a different Python: \S+ not in) '?([<>=!~][<>=!~\d.*, ]*\d(?:\.\*)?)/,
+    kind: "guide",
+    name: "python-range",
+    explain: (m, python) => ({
+      title: `A package does not support Python ${python}`,
+      cause: `One of the packages works only with Python ${m[1]}.`,
+      fix: "Create the environment with a Python version that fits.",
+      range: m[1],
+    }),
+  },
+  {
     pattern: /The 'sklearn' PyPI package is deprecated/,
     kind: "guide",
     name: "sklearn-name",
@@ -108,6 +139,7 @@ const RULES: Rule[] = [
       title: `Python ${python} no longer includes ${m[1]}`,
       cause: `The project uses ${m[1]}, which was removed from Python in version 3.12.`,
       fix: m[1] === "distutils" ? "Install setuptools first, or state that Python 3.11 is the newest that works." : "State that Python 3.11 is the newest that works.",
+      range: "<3.12",
     }),
   },
   {
@@ -148,6 +180,8 @@ const RULES: Rule[] = [
       title: "The code does not work with the current NumPy",
       cause: `It uses np.${m[1] ?? m[2]}, which newer NumPy versions removed. The guide does not limit the version.`,
       fix: "Pin an older NumPy in the requirements, or update the code.",
+      // NumPy 1.24 removed these names, and older versions do not exist for Python 3.12.
+      ...(NUMPY_ALIAS.test(m[1] ?? m[2]) && { range: "<3.12" }),
     }),
   },
   {
@@ -158,6 +192,7 @@ const RULES: Rule[] = [
       title: "The code does not work with the current NumPy",
       cause: "It builds an array from rows of different lengths, which NumPy 1.24 and newer refuse. The guide does not limit the version.",
       fix: "Pin a NumPy version older than 1.24 where Python allows it, or update the code.",
+      range: "<3.12",
     }),
   },
   {
@@ -168,6 +203,27 @@ const RULES: Rule[] = [
       title: `The code does not match the installed ${(m[1] ?? m[2]).split(".")[0]}`,
       cause: "The code uses something that this version of the package does not have.",
       fix: `Pin the version of ${(m[1] ?? m[2]).split(".")[0]} that the project was written for.`,
+    }),
+  },
+  {
+    pattern: new RegExp(`No module named '(${Object.keys(REMOVED_PARTS).join("|").replaceAll(".", "\\.")})'`),
+    kind: "guide",
+    name: "removed-part",
+    explain: (m) => ({
+      title: `The code does not match the installed ${REMOVED_PARTS[m[1]].name}`,
+      cause: `It uses ${m[1]}, which ${REMOVED_PARTS[m[1]].name} ${REMOVED_PARTS[m[1]].limit} removed. The guide does not limit the version.`,
+      fix: `Install a ${REMOVED_PARTS[m[1]].name} version before ${REMOVED_PARTS[m[1]].limit}.`,
+      range: `<${REMOVED_PARTS[m[1]].pythonBelow}`,
+    }),
+  },
+  {
+    pattern: /RuntimeError: Numpy is not available|numpy\.core\.multiarray failed to import/,
+    kind: "guide",
+    name: "numpy-abi",
+    explain: () => ({
+      title: "An installed package does not work with NumPy 2",
+      cause: "The package was built for NumPy 1, and pip installed NumPy 2 next to it. The guide does not limit the version.",
+      fix: "Install a NumPy version before 2.",
     }),
   },
   {
@@ -187,6 +243,16 @@ const RULES: Rule[] = [
       title: `The guide never installs ${PIP_NAMES[m[1]] ?? m[1]}`,
       cause: `The code imports ${m[1]}, but no step before this one installs it.`,
       fix: `Add pip install ${PIP_NAMES[m[1]] ?? m[1]}, or the project's requirements file, to the guide.`,
+    }),
+  },
+  {
+    pattern: /ImportError: (lib(?:GL|xcb|gthread-2\.0|glib-2\.0|SM|Xext|Xrender|sndfile|gomp)\.so[.\d]*): cannot open shared object file/,
+    kind: "guide",
+    name: "missing-library",
+    explain: (m) => ({
+      title: `A system library is missing (${m[1]})`,
+      cause: "An installed Python package needs a system library that a fresh Ubuntu does not have. The guide does not mention it.",
+      fix: "List the system packages to install.",
     }),
   },
   {
@@ -222,6 +288,7 @@ const RULES: Rule[] = [
   {
     pattern: /error: '(u?int(?:8|16|32|64)_t)' (?:does not name a type|was not declared|has not been declared)/,
     kind: "unknown",
+    name: "old-release",
     explain: (m) => ({
       title: "The C++ code does not build with this compiler",
       cause: `The code uses ${m[1]} without including <cstdint>. Older compilers let that pass, and newer ones do not.`,
@@ -250,6 +317,8 @@ const RULES: Rule[] = [
 ];
 
 const LOOKS_LIKE_ERROR = /^\s*(?:[\w.]*(?:Error|Exception)\b|error:|ERROR:|fatal:|E: )/;
+/** pip ends a failed build with lines that only say that it failed. */
+const PIP_SUMMARY = /error: (?:metadata-generation-failed|subprocess-exited-with-error)/;
 export const isErrorLine = (text: string): boolean =>
   /^\s*(?:ERROR|error|fatal|E): |^(?:[\w.]+\.)?\w*(?:Error|Exception)(?::|$)|^Traceback |command not found$/.test(text);
 
@@ -266,7 +335,9 @@ function oldPin(output: string[], python: string): Diagnosis | null {
   if (at < 0 || output.some((l) => OTHER_BUILD_FAULT.test(l))) return null;
   const same = (a: string, b: string) => a.toLowerCase().replace(/[-_.]+/g, "-") === b.toLowerCase().replace(/[-_.]+/g, "-");
   const source = /(?:Downloading|Using cached) (?:\S*\/)?([\w.-]+?)-(\d[\w.]*?)\.(?:tar\.gz|zip)\b/;
-  const named = output.findLast((l) => /Failed building wheel for/.test(l))?.match(/wheel for ([\w.-]+)/)?.[1];
+  // Older pip versions build with setup.py install.
+  const failed = /Failed building wheel for ([\w.-]+)|Running setup\.py install for ([\w.-]+) did not run/;
+  const named = output.findLast((l) => failed.test(l))?.match(failed)?.slice(1).find(Boolean);
   // Without a name, it is the package that pip had just downloaded.
   const text = output.slice(0, at).findLast((l) => source.test(l) && (!named || same(l.match(source)![1], named)));
   const name = text?.match(source)?.[1];
@@ -277,6 +348,7 @@ function oldPin(output: string[], python: string): Diagnosis | null {
     rule: "old-pin",
     subject: `${pin[1]}==${pin[2]}`,
     python,
+    range: `<${python}`,
     title: `${pin[1]} ${pin[2]} does not install on Python ${python}`,
     cause: `This pinned version has no ready-made file for Python ${python}, so pip tried to build it from source and failed.`,
     fix: `Allow a newer ${pin[1]} on Python ${python}.`,
@@ -284,10 +356,34 @@ function oldPin(output: string[], python: string): Diagnosis | null {
   };
 }
 
+/** The lines with which wget and curl give up */
+const GAVE_UP = /^(?:Unable to establish SSL connection|Giving up\.|curl: \(\d+\) |wget: unable to |Connecting to .* failed: Connection refused|\S+ \S+ ERROR \d{3}: )/;
+
+/** A script can carry on after wget or curl gave up, so its later errors, or having none, say little. */
+export function failedDownload(log: LogLine[]): Diagnosis | null {
+  const output = log.filter((l) => l.level !== "command").map((l) => l.text);
+  const at = output.findIndex((l) => GAVE_UP.test(l));
+  if (at < 0) return null;
+  const text = output[at].trim();
+  const gone = /\berror:? (?:404|410)\b/i.test(text);
+  const named = /(?:Connecting to|Resolving|resolve host:?|resolve host address|connect to|connection to) ['"‘]?([\w-]+(?:\.[\w-]+)+)/;
+  const host = output.slice(0, at + 1).findLast((l) => named.test(l))?.match(named)![1];
+  return {
+    kind: gone ? "guide" : "untested",
+    rule: "other",
+    title: gone ? "A download no longer exists" : host ? `Could not reach ${host}` : "A download was refused",
+    cause: gone
+      ? `The step downloads a file that ${host ?? "the server"} no longer has.`
+      : "The step downloads something that this test machine could not get. That may be our network and not the guide.",
+    fix: gone ? "Point the step to a place that still has the file." : "Test again from a machine with open internet access.",
+    text,
+  };
+}
+
 export function diagnose(log: LogLine[], python: string): Diagnosis {
   const output = log.filter((l) => l.level !== "command").map((l) => l.text);
-  const old = oldPin(output, python);
-  if (old) return old;
+  const first = oldPin(output, python) ?? failedDownload(log);
+  if (first) return first;
   for (const rule of RULES) {
     // The last match is closest to the failure.
     const text = output.findLast((l) => rule.pattern.test(l));
@@ -301,6 +397,26 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     title: "This step stopped with an error",
     cause: "The cause is not one the checker knows yet. The log shows the full error.",
     fix: "Read the log, then correct the guide or the project.",
-    text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
+    text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l) && !PIP_SUMMARY.test(l)) ?? output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
+  };
+}
+
+/** Explains an install that reached the time limit. pip says so itself when it is still searching for versions. */
+export function diagnoseTimeout(log: LogLine[], command: string, minutes: number, python: string, downloading = false): Diagnosis {
+  const searching = log.findLast((l) => /^\s*INFO: (?:pip is still looking at multiple versions of|This is taking longer than usual)/.test(l.text));
+  // These lines, without an indent, come after pip has made its choice. From there on it is only slow.
+  const chosen = log.some((l) => /^(?:Downloading|Building wheels for|Installing collected packages)\b/.test(l.text));
+  if (!searching || chosen)
+    return { kind: "untested", rule: "other", title: "This step took too long", cause: `It was ${downloading ? "still downloading when it was " : ""}stopped after ${minutes} minutes.`, fix: "Test it on a faster machine.", text: command };
+  const names = log.flatMap((l) => l.text.match(/looking at multiple versions of ([\w.-]+)/)?.[1] ?? []);
+  const tried = [...new Set(names)].filter((n) => n !== "to").slice(-3);
+  return {
+    kind: "guide",
+    rule: "no-set",
+    python,
+    title: "pip finds no set of versions that fit together",
+    cause: `The guide leaves many versions open. pip tried one after another${tried.length > 0 ? `, for example of ${tried.join(", ")},` : ""} and was stopped after ${minutes} minutes.`,
+    fix: "Name the versions that work together, or a Python version that the pinned packages were made for.",
+    text: searching.text.trim(),
   };
 }

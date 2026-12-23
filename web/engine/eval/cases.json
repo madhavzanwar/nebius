@@ -2898,7 +2898,9 @@
    "cause": [
     "cstdint|stdint"
    ],
-   "change": null
+   "change": {
+    "README.md": "^\\$ git clone https://github.com/facebookresearch/fastText.git\\n\\$ cd fastText\\n\\$ make$"
+   }
   },
   "log": [
    {
@@ -3030,7 +3032,9 @@
    "cause": [
     "numpy"
    ],
-   "change": null
+   "change": {
+    "README.md": "uv venv .*--python 3\\.(8|9|10|11)\\b"
+   }
   },
   "log": [
    {

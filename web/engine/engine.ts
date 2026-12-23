@@ -5,22 +5,25 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
-import { DEPENDENCY_FILE, type Problem, type Project, proposeFix } from "./fix";
-import { type GuideStep, readGuide } from "./guide";
+import { DEPENDENCY_FILE, isStale, pinsOf, type Problem, type Project, proposeFix } from "./fix";
+import { forMachine, type GuideStep, guidePython, packageName, readGuide, withImport } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
+import { PYTHON_FILE } from "./python";
 import { type Run, runs, save } from "./store";
 
 const exec = promisify(execFile);
 const MAX_RUNS = 2;
 const MAX_LINES = 1500;
-const MAX_FIXES = 4;
+const MAX_FIXES = 5;
 const SETUP_LIMIT = Number(process.env.SETUP_STEP_SECONDS) || 30 * 60;
 /** Training examples can run for days. Working for this long without an error counts as working. */
 const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
+/** The longer limit for a second run, when a later step needs a file that the first one had not made yet. */
+const REPEAT_LIMIT = RUN_LIMIT * 5;
 
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
 export async function fetchProject(repo: string, commit?: string): Promise<Project & { commit: string }> {
@@ -51,11 +54,12 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
         return bytes && mime ? [{ path: file, line, mime, base64: bytes.toString("base64") }] : [];
       }),
     );
-    const paths = [guidePath, ...tree.filter((f) => DEPENDENCY_FILE.test(f))];
+    const read = async (paths: string[]) => Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)])));
     return {
       commit: (await git("-C", "repo.git", "rev-parse", "HEAD")).trim(),
       guidePath,
-      files: Object.fromEntries(await Promise.all(paths.map(async (p) => [p, await show(p)]))),
+      files: await read([guidePath, ...tree.filter((f) => DEPENDENCY_FILE.test(f))]),
+      evidence: await read(tree.filter((f) => PYTHON_FILE.test(f))),
       tree,
       pictures: pictures.flat(),
     };
@@ -70,11 +74,12 @@ export async function startRun(repo: string): Promise<string> {
   await checkMachines();
   const project = await fetchProject(repo);
   const { guidePath, commit } = project;
-  let steps = readGuide(project.files[guidePath], repo, commit);
+  const read = reader(project, repo, commit);
+  let steps = read(project.files[guidePath]);
   let first: Project = project;
   if (!steps) {
     const typed = await typeOutPictures(project);
-    steps = typed === null ? null : readGuide(typed, repo, commit);
+    steps = typed === null ? null : read(typed);
     if (typed !== null && steps) {
       first = { ...project, files: { ...project.files, [guidePath]: typed } };
       steps[0].note = "This guide shows its commands only in pictures. Nemotron typed them out.";
@@ -102,6 +107,12 @@ export async function startRun(repo: string): Promise<string> {
   return run.plan.id;
 }
 
+/** Reads a version of the project's guide into steps. */
+function reader(original: Project, repo: string, commit: string): (guide: string) => GuideStep[] | null {
+  const pypiName = packageName(original.files);
+  return (guide) => withImport(readGuide(guide, repo, commit, pypiName), repo, original.tree, pypiName);
+}
+
 const names = (steps: GuideStep[]) => steps.map(({ id, name }) => ({ id, name }));
 
 type Unstamped = RunEvent extends infer E ? (E extends RunEvent ? Omit<E, "t"> : never) : never;
@@ -116,27 +127,30 @@ function emit(run: Run, event: Unstamped): void {
 async function testAndFix(run: Run, original: Project, first: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
   const versions = [first];
-  const allSteps = [firstSteps];
-  const outcomes = new Map<number, Outcome>();
+  const outcomes = new Map<number, Outcome & { steps: GuideStep[] }>();
   const downloads = new Downloads();
+  const read = reader(original, run.plan.repo, commit);
   let steps = firstSteps;
   try {
     for (let attempt = 0; ; attempt++) {
       const project = versions[attempt];
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
-      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, steps, m, outcomes)))).filter((p) => p !== null);
+      const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, forMachine(steps, m), m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
-      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) =>
-        askNemotron(now, p, steps, MACHINES.find((m) => m.id === p.machine)!.python, (guide) => readGuide(guide, run.plan.repo, commit)),
-      );
-      const nextSteps = next === project ? null : readGuide(next.files[next.guidePath], run.plan.repo, commit);
+      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) => {
+        const machine = MACHINES.find((m) => m.id === p.machine)!;
+        return askNemotron(now, p, forMachine(steps, machine), guidePython(steps) ?? machine.python, (guide) => {
+          const changed = read(guide);
+          return changed && forMachine(changed, machine);
+        });
+      });
+      const nextSteps = next === project ? null : read(next.files[next.guidePath]);
       if (!nextSteps) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;
-      allSteps.push(steps);
     }
   } catch (error) {
     console.error("The run stopped early", error);
@@ -152,7 +166,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       .filter(([path, after]) => after !== original.files[path])
       .map(([path, after]) => ({ path, before: original.files[path], after })),
     findings: findings.report(best),
-    pictures: outcomes.has(best) ? await comparePictures(versions[best], allSteps[best], outcomes.get(best)!) : [],
+    pictures: outcomes.has(best) ? await comparePictures(versions[best], outcomes.get(best)!.steps, outcomes.get(best)!) : [],
   };
   run.done = true;
   emit(run, { type: "run.finished", best });
@@ -171,9 +185,16 @@ export async function fixRound(
   let next = project;
   /** What already happened to a command in this round */
   const done = new Map<string, string>();
+  const worked = MACHINES.filter((m) => !problems.some((p) => p.machine === m.id)).map((m) => m.python);
+  /** Set when this round changed the Python. The other problems were seen on the old one, so they are tested again first. */
+  let newPython: string | undefined;
   for (const p of findings.unique(problems)) {
     if (p.diagnosis.kind === "untested") continue;
-    let fix = proposeFix(next, p, steps);
+    if (newPython) {
+      findings.applied(attempt, p, newPython);
+      continue;
+    }
+    let fix = proposeFix(next, { ...p, worked }, steps);
     const shared = done.get(p.command);
     if (!fix && shared) {
       // One change can solve two problems of the same command. The next test shows if it did.
@@ -190,6 +211,7 @@ export async function fixRound(
     next = { ...next, files: { ...next.files, ...fix.files } };
     findings.applied(attempt, p, fix.description);
     done.set(p.command, fix.description);
+    if (fix.python) newPython = fix.description;
   }
   return next;
 }
@@ -201,23 +223,65 @@ function bestAttempt(run: Run): number {
   return works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
 }
 
+/** A demo or training command that we stopped before it was done */
+interface CutShort {
+  name: string;
+  command: string;
+  /** The state of the shell just before the command */
+  state: number;
+  /** How its second, longer run ended. A command gets only one. */
+  repeated?: string;
+}
+
 /** A file that is missing because we stopped the command that would have made it is not the guide's fault. */
-export function afterCut(found: Diagnosis, cutShort: { name: string } | null): Diagnosis {
-  if (!cutShort || found.rule !== "missing-file") return found;
+export function afterCut(found: Diagnosis, cutShort: Pick<CutShort, "name" | "repeated"> | null): Diagnosis {
+  // Training makes models and data. A script that is missing was never there.
+  if (!cutShort || found.rule !== "missing-file" || /\.(py|sh)$/.test(found.subject ?? "")) return found;
   return {
     kind: "untested",
     rule: "other",
     title: `${found.title.replace(/ does not exist$/, "")} was not ready yet`,
-    cause: `We stopped "${cutShort.name}" early to save time, and this step may need the file it makes at the end.`,
+    cause: `We stopped "${cutShort.name}" early to save time, and this step may need the file it makes at the end.${cutShort.repeated ? ` ${cutShort.repeated}` : ""}`,
     fix: "Test it with a longer time limit.",
     text: found.text,
   };
 }
 
+/** Runs the command that was cut short once more, until it has made the file. Returns true if the file is there now. */
+async function finishCut(container: Container, cut: CutShort, file: string, write: (level: LogLevel, text: string) => void): Promise<boolean> {
+  const minutes = REPEAT_LIMIT / 60;
+  const here = container.state;
+  const full = await container.fullPath(file);
+  write("output", `${file} is not there yet, because we stopped "${cut.name}" after ${RUN_LIMIT / 60} minutes. Running that command again for up to ${minutes} minutes, until the file is there.`);
+  write("command", cut.command);
+  container.state = cut.state;
+  const outcome = await container.execUntil(full, cut.command, REPEAT_LIMIT, (text) => write(isErrorLine(text) ? "error" : "output", text));
+  container.state = here;
+  const done = outcome === "ready" || outcome === "passed";
+  cut.repeated =
+    outcome === "failed" ? "When we ran it again for longer, it stopped with an error."
+    : outcome === "timeout" ? `It had not made the file after ${minutes} minutes of a second run either.`
+    : "It ran again for longer.";
+  write("output", done ? `"${cut.name}" ${outcome === "ready" ? "has made the file, so it was stopped here" : "ran to its end"}. Trying this step again.` : cut.repeated);
+  return done;
+}
+
+/** Asks pip on the test machine which pinned versions are too old to have a ready-made file for its Python. */
+async function stalePins(container: Container, command: string, files: Project["files"]): Promise<string[]> {
+  const stale: string[] = [];
+  for (const { name, version } of pinsOf(command, files).slice(0, 40)) {
+    let output = "";
+    // There is no version 0, so nothing is installed and pip lists what it has.
+    await container.exec(`pip3 install --no-deps --only-binary :all: '${name}==0'`, 60, (line) => (output += `${line}\n`));
+    if (isStale(version, output)) stale.push(`${name}==${version}`);
+  }
+  return stale;
+}
+
 type MachineProblem = Problem & { machine: string };
 
 /** Follows the steps on one fresh machine. Returns the problem that stopped it, or null if all steps worked. */
-async function testMachine(
+export async function testMachine(
   run: Run,
   downloads: Downloads,
   attempt: number,
@@ -225,12 +289,13 @@ async function testMachine(
   original: Project,
   steps: GuideStep[],
   machine: TestMachine,
-  outcomes: Map<number, Outcome>,
+  outcomes: Map<number, Outcome & { steps: GuideStep[] }>,
 ): Promise<MachineProblem | null> {
   let container: Container | null = null;
   /** The last demo or training command we stopped before it was done */
-  let cutShort: GuideStep | null = null;
+  let cutShort: CutShort | null = null;
   const output: Outcome["output"] = [];
+  const python = guidePython(steps) ?? machine.python;
   try {
     for (const step of steps) {
       const at = { attempt, machine: machine.id, step: step.id };
@@ -252,25 +317,42 @@ async function testMachine(
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;
           // Many guides leave out sudo for apt. A reader adds it, so a missing sudo is not a fault.
           const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
-          const outcome = await container.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+          const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text), { longest: Math.max(limit, SETUP_LIMIT) });
+          const state = container.state;
+          /** Where the last try of this step begins in the log */
+          let from = 0;
+          let outcome = await follow();
+          if (outcome === "failed" && cutShort && !cutShort.repeated) {
+            const missing = diagnose(log, python);
+            if (afterCut(missing, cutShort) !== missing && missing.subject && (await finishCut(container, cutShort, missing.subject, write))) {
+              container.state = state;
+              from = log.length;
+              write("command", command);
+              outcome = await follow();
+            }
+          }
           if (outcome === "passed") continue;
-          if (outcome === "timeout" && step.kind === "run") {
-            write("success", `Still running without an error after ${limit / 60} minutes, so it was stopped here.`);
-            cutShort = step;
+          // Without its data, a script that still runs shows nothing.
+          const broken = outcome === "timeout" && step.kind === "run" ? failedDownload(log.slice(from)) : null;
+          if (outcome === "timeout" && step.kind === "run" && !broken) {
+            write("success", `Still running without an error after ${limit / 60} minutes, not counting downloads, so it was stopped here.`);
+            cutShort = { name: step.name, command: typed, state };
             continue;
           }
-          const found: Diagnosis =
-            outcome === "timeout"
-              ? { kind: "untested", rule: "other", title: "This step took too long", cause: `It was stopped after ${limit / 60} minutes.`, fix: "Test it on a faster machine.", text: command }
-              : afterCut(diagnose(log, machine.python), cutShort);
+          const late = outcome === "downloading";
+          const found: Diagnosis = broken ??
+            (outcome === "timeout" || late
+              ? diagnoseTimeout(log.slice(from), command, (late ? SETUP_LIMIT : limit) / 60, python, late)
+              : afterCut(diagnose(log.slice(from), python), cutShort));
           if (log.length > MAX_LINES) emit(run, { type: "log", ...at, level: "error", text: found.text });
           finish(found.kind === "untested" ? "untested" : "failed");
-          return { diagnosis: found, step, command, log, machine: machine.id };
+          const stale = found.rule === "old-pin" || found.rule === "no-version" ? await stalePins(container, command, project.files) : [];
+          return { diagnosis: found, step, command, log, stale, machine: machine.id };
         }
         if (step === steps[0]) {
           const changed = Object.keys(project.files).filter((path) => project.files[path] !== original.files[path]);
           for (const path of changed) {
-            const written = await container.exec(`cat > '${path}'`, 30, () => {}, project.files[path]);
+            const written = await container.exec(`cat > '${path}'`, 30, () => {}, { input: project.files[path] });
             if (written !== "passed") throw new Error(`Could not write ${path}`);
           }
           if (changed.length > 0) write("output", `Put in the fixed version of ${changed.join(" and ")}.`);
@@ -295,9 +377,9 @@ async function testMachine(
     }
     // One working machine is enough to compare with the guide's pictures.
     if (container && project.pictures?.length && nemotronEnabled() && !outcomes.has(attempt)) {
-      outcomes.set(attempt, { output, made: [] });
+      outcomes.set(attempt, { steps, output, made: [] });
       const made = await container.newPictures().catch(() => []);
-      outcomes.set(attempt, { output, made: made.flatMap(({ path, bytes }) => {
+      outcomes.set(attempt, { steps, output, made: made.flatMap(({ path, bytes }) => {
         const mime = pictureType(bytes);
         return mime ? [{ path, mime, base64: bytes.toString("base64") }] : [];
       }) });

@@ -1,6 +1,7 @@
 import type { LogLine } from "@/lib/run";
-import type { Diagnosis } from "./diagnose";
+import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
 import type { GuideStep } from "./guide";
+import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
 export type Files = Record<string, string>;
@@ -20,6 +21,8 @@ export interface Project {
   tree: string[];
   /** Pictures that the guide shows and the repository holds */
   pictures?: Picture[];
+  /** Files that show which Python the project is tested with. A fix never changes them. */
+  evidence?: Files;
 }
 
 export interface Problem {
@@ -28,11 +31,17 @@ export interface Problem {
   /** The command that failed */
   command: string;
   log: LogLine[];
+  /** Pinned versions, as `name==version`, that have no ready-made file for this Python while newer ones do */
+  stale?: string[];
+  /** Pythons where every step worked */
+  worked?: string[];
 }
 
 export interface Fix {
   description: string;
   files: Files;
+  /** Set when the change gives the guide another Python */
+  python?: string;
 }
 
 export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|pyproject\.toml)$/;
@@ -43,7 +52,7 @@ const KNOWN_PACKAGES: Record<string, string> = {
   ...Object.fromEntries(
     ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
-      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv cython").split(" ").map((n) => [n, n]),
+      "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
 };
 export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
@@ -97,10 +106,17 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
   return lines.join("\n");
 }
 
+/** OpenCV misses these one after another, so they are installed together. libgl1 brings the X11 ones along. */
+const OPENCV = "libgl1 libglib2.0-0";
+const LIBRARY_PACKAGES: Record<string, string> = {
+  libGL: OPENCV, libxcb: OPENCV, "libgthread-2.0": OPENCV, "libglib-2.0": OPENCV,
+  libSM: "libsm6", libXext: "libxext6", libXrender: "libxrender1", libsndfile: "libsndfile1", libgomp: "libgomp1",
+};
+
 /** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
 function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
   const guide = project.files[project.guidePath];
-  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c));
+  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !/ install uv$/.test(c));
   const last = installs.at(-1);
   const pip = last?.match(/^(?:sudo\s+)?(?:python3?\s+-m\s+)?pip3?(?=\s)/)?.[0] ?? "pip";
   const line = make(pip);
@@ -115,6 +131,12 @@ function addInstall(project: Project, problem: Problem, steps: GuideStep[], make
   return result ? { [project.guidePath]: result } : null;
 }
 
+const compare = (a: string, b: string): number => {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+
 /** Applies a change to every file where it makes a difference. */
 function changeFiles(files: Files, change: (text: string, path: string) => string): Files | null {
   const changed = Object.entries(files).flatMap(([path, text]) => {
@@ -128,21 +150,45 @@ const isRequirements = (path: string) => /^requirements.*\.txt$/.test(path);
 const listed = (files: Files, name: string) =>
   Object.keys(files).filter(isRequirements).find((path) => new RegExp(`^\\s*${escape(name)}\\s*(\\[|[=<>~!;#]|$)`, "im").test(files[path]));
 
-const compare = (a: string, b: string): number => {
-  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
-  return 0;
-};
+/** The pins in the requirement files that this pip command reads. */
+export function pinsOf(command: string, files: Files): { name: string; version: string }[] {
+  const lists = /\bpip3? install\b/.test(command) ? Object.keys(files).filter((path) => isRequirements(path) && command.split(/\s+/).includes(path)) : [];
+  return lists.flatMap((path) => [...files[path].matchAll(/^([A-Za-z][\w.-]*)[ \t]*==[ \t]*(\d[\w.]*)[ \t]*(?:#.*)?\r?$/gm)].map(([, name, version]) => ({ name, version })));
+}
 
-/** Limits NumPy where the project asks for it without a limit of its own. */
-function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string): Fix | null {
-  const rule = `numpy<${limit}`;
+/** Reads the versions out of pip's own list, which it prints when it cannot find the one we ask for. */
+export function isStale(version: string, pipOutput: string): boolean {
+  const ready = pipOutput.match(/from versions: ([^)]*)/)?.[1].split(/,\s*/).filter((v) => /^\d+(\.\d+)*$/.test(v)) ?? [];
+  // A package that never has ready-made files is always built, so an old version of it proves nothing.
+  return /^\d+(\.\d+)*$/.test(version) && ready.length > 0 && ready.every((v) => compare(v, version) > 0);
+}
+
+/** Keeps a pinned version for every Python where it still works, and allows newer ones from this Python on. */
+function loosenPin(files: Files, name: string, version: string, python: string): Files | null {
+  const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
+  const split = new RegExp(`^(${escape(name)}==${escape(version)}; python_version < ")([\\d.]+)("\\n${escape(name)}>=${escape(version)}; python_version >= ")[\\d.]+(?=")`, "gim");
+  return changeFiles(files, (text, path) =>
+    isRequirements(path)
+      ? text
+          .replace(split, (_, before: string, old: string, middle: string) => {
+            const from = compare(old, python) < 0 ? old : python;
+            return before + from + middle + from;
+          })
+          .replace(pin, `$1==${version}; python_version < "${python}"\n$1>=${version}; python_version >= "${python}"`)
+      : text,
+  );
+}
+
+/** Limits a package where the project asks for it without a limit of its own. */
+function limitPackage(project: Project, problem: Problem, steps: GuideStep[], name: string, limit: string, pythonBelow?: string): Fix | null {
+  const title = name === "numpy" ? "NumPy" : name;
+  const rule = `${name}<${limit}`;
   const description = pythonBelow
-    ? `Limited NumPy to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such NumPy, so there the project's code has to change.`
-    : `Limited NumPy to versions before ${limit}.`;
+    ? `Limited ${title} to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such ${title}.`
+    : `Limited ${title} to versions before ${limit}.`;
   const lists = changeFiles(project.files, (text, path) =>
     isRequirements(path)
-      ? text.replace(/^numpy[ \t]*(?=\r?$)/gim, pythonBelow ? `${rule}; python_version < "${pythonBelow}"\nnumpy; python_version >= "${pythonBelow}"` : rule)
+      ? text.replace(new RegExp(`^${escape(name)}[ \\t]*(?=\\r?$)`, "gim"), pythonBelow ? `${rule}; python_version < "${pythonBelow}"\n${name}; python_version >= "${pythonBelow}"` : rule)
       : text,
   );
   if (lists) return { description, files: lists };
@@ -151,33 +197,121 @@ function limitNumpy(project: Project, problem: Problem, steps: GuideStep[], limi
   const files = addInstall(project, problem, steps, (pip) => `${pip} install ${quoted}`);
   return files && { description, files };
 }
+const limitNumpy = (project: Project, problem: Problem, steps: GuideStep[], limit: string, pythonBelow?: string) =>
+  limitPackage(project, problem, steps, "numpy", limit, pythonBelow);
+
+/**
+ * An old release can stop building while the project's newest code is fine. When the guide also shows
+ * how to clone the project, that way takes the place of downloading and unpacking the release.
+ */
+function cloneInstead(guide: string, problem: Problem, steps: GuideStep[]): { text: string; release: string } | null {
+  const setup = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands);
+  const from = setup.findIndex((c) => /^(wget|curl)\s.*github\.com\/[^/\s]+\/[^/\s]+\/(archive|releases\/download)\//.test(c));
+  const to = setup.findIndex((c, i) => i > from && /^cd\s/.test(c));
+  const failed = setup.indexOf(problem.command);
+  if (from < 0 || to < 0 || failed < to || !setup.slice(from + 1, to).every((c) => /^(unzip|tar)\s/.test(c))) return null;
+  const [, repo, path] = setup[from].match(/github\.com\/([^/\s]+\/[^/\s]+)\/(\S+)/)!;
+
+  const lines = guide.split("\n");
+  const typed = lines.map((l) => l.replace(/^\s*(\$\s+)?/, "").trimEnd());
+  const clone = typed.find((l) => new RegExp(`^git clone https://github\\.com/${escape(repo)}(\\.git)?/?$`, "i").test(l));
+  const old = setup.slice(from, to + 1);
+  const at = typed.findIndex((_, i) => old.every((c, k) => typed[i + k] === c));
+  if (!clone || at < 0) return null;
+  const prefix = lines[at].match(/^\s*(\$\s+)?/)![0];
+  const folder = clone.replace(/(\.git)?\/?$/, "").split("/").pop();
+  lines.splice(at, old.length, prefix + clone, `${prefix}cd ${folder}`);
+  return { text: lines.join("\n"), release: path.split("/").pop()!.replace(/\.(zip|tar\.\w+|tgz)$/, "") };
+}
+
+/** Puts a block in front of the paragraph that mentions this command, and may change the command there. */
+function addBlockBeforeSentence(guide: string, command: string, sentence: string, added: string[], changed = command): string | null {
+  const inSentence = `\`${command}\``;
+  if (!guide.includes(inSentence)) return null;
+  const at = guide.lastIndexOf("\n\n", guide.indexOf(inSentence)) + 2;
+  const block = [sentence, "", ...codeBlock(guide, added)].join("\n");
+  return `${guide.slice(0, at)}${block}\n${guide.slice(at).replace(inSentence, () => `\`${changed}\``)}`;
+}
+
+const ENVIRONMENT = ["python3 -m venv .venv", "source .venv/bin/activate"];
+
+/** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
+function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  const { rule, subject, python } = problem.diagnosis;
+  // For a missing version, pip lists which Python it would need.
+  const needs = rule === "no-version" && subject?.includes("==") ? new RegExp(`\\b${escape(subject.split("==")[1])} Requires-Python ([^;]+)`) : null;
+  const range = problem.diagnosis.range ?? (needs ? problem.log.map((l) => l.text.match(needs)?.[1]).find(Boolean) : undefined);
+  if (!range && rule !== "no-set") return null;
+  const commands = steps.flatMap((s) => s.commands);
+  // These install outside the environment or manage Python on their own.
+  if (!python || commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c))) return null;
+  const choice = choosePython({ current: python, range, worked: problem.worked ?? [], files: { ...project.files, ...project.evidence } });
+  if (!choice) return null;
+  const guide = project.files[project.guidePath];
+  const folder = `.venv-py${choice.version.replace(".", "")}`;
+  const added = ["pip install uv", `uv venv --seed --python ${choice.version} ${folder}`, `source ${folder}/bin/activate`];
+  // After the guide's own environment, or in front of its first command.
+  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
+  const first = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
+  const sentence = `Create an environment with Python ${choice.version} first:`;
+  const all = [...ENVIRONMENT, ...added];
+  const text =
+    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
+    (first &&
+      (changeLines(guide, first, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
+        addBlockBeforeSentence(guide, first, sentence, all) ??
+        addBlockBefore(guide, first, sentence, all)));
+  return text ? { description: `Created the environment with Python ${choice.version}, which uv installs. ${choice.reason}`, files: { [project.guidePath]: text }, python: choice.version } : null;
+}
 
 /**
  * Proposes the smallest change to the guide or dependency lists for one problem, or null when
- * fixed rules cannot tell what to change. Every proposal is tested again before anyone sees it.
+ * fixed rules cannot tell what to change. Another Python is the last resort, because it changes
+ * the environment for everyone. Every proposal is tested again before anyone sees it.
  */
 export function proposeFix(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
+  return smallFix(project, problem, steps) ?? usePython(project, problem, steps);
+}
+
+function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
   const { files, guidePath } = project;
   const { rule, subject } = problem.diagnosis;
   const guide = files[guidePath];
   const inGuide = (text: string | null, description: string): Fix | null =>
     text && text !== guide ? { description, files: { [guidePath]: text } } : null;
 
+  // Where one pin is too old for this Python, its neighbours often are too. One change is enough for all of them.
+  if (problem.stale && problem.stale.length > 1 && problem.stale.some((pin) => pin.toLowerCase() === subject?.toLowerCase())) {
+    const { python } = problem.diagnosis;
+    const loosened = problem.stale.reduce<Files>((now, pin) => ({ ...now, ...loosenPin(now, ...(pin.split("==") as [string, string]), python!) }), files);
+    const changed = Object.fromEntries(Object.entries(loosened).filter(([path, text]) => text !== files[path]));
+    if (Object.keys(changed).length === 0) return null;
+    const pins = problem.stale.map((pin) => pin.replace("==", " "));
+    return { description: `Kept ${pins.slice(0, -1).join(", ")} and ${pins.at(-1)} for older Python versions, and allowed newer ones from Python ${python}, which has no ready-made files for them.`, files: changed };
+  }
+
   switch (rule) {
     case "managed-python": {
-      const environment = ["python3 -m venv .venv", "source .venv/bin/activate"];
       const plain = (text: string) => text.replace(/\bsudo\s+(-\S+\s+)*/, "").replace(/\s--user\b/, "");
-      let text = changeLines(guide, problem.command, (prefix, line) => [...environment.map((c) => prefix + c), plain(line)]);
-      const inSentence = `\`${problem.command}\``;
-      if (!text && guide.includes(inSentence)) {
-        // The command stands in a sentence, so the block goes before that paragraph.
-        const at = guide.lastIndexOf("\n\n", guide.indexOf(inSentence)) + 2;
-        const block = ["Create a virtual environment first:", "", ...codeBlock(guide, environment)].join("\n");
-        text = `${guide.slice(0, at)}${block}\n${guide.slice(at).replace(inSentence, `\`${plain(problem.command)}\``)}`;
-      }
+      const text =
+        changeLines(guide, problem.command, (prefix, line) => [...ENVIRONMENT.map((c) => prefix + c), plain(line)]) ??
+        addBlockBeforeSentence(guide, problem.command, "Create a virtual environment first:", ENVIRONMENT, plain(problem.command));
       const flag = /\bsudo\b/.test(problem.command) ? "sudo" : /--user\b/.test(problem.command) ? "--user" : null;
       return inGuide(text, `Created a virtual environment first${flag ? `, and removed ${flag} from the install command` : ""}.`);
     }
+
+    case "old-pip": {
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install --upgrade pip`);
+      return added && { description: "Upgraded pip first. A newer pip installs what a package needs for its build by itself.", files: added };
+    }
+
+    case "removed-part": {
+      const { name, limit, pythonBelow } = REMOVED_PARTS[subject!];
+      return limitPackage(project, problem, steps, name, limit, pythonBelow);
+    }
+
+    case "numpy-abi":
+      return limitNumpy(project, problem, steps, "2");
 
     case "apt-package": {
       // Python 2 packages are gone. The ones for Python 3 have the same names with a 3.
@@ -186,6 +320,11 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         changeLines(guide, problem.command, (_, line) => [line.replace(/\bpython-(?=[a-z])/g, "python3-")]),
         "Replaced the Python 2 system packages with the ones for Python 3.",
       );
+    }
+
+    case "old-release": {
+      const changed = cloneInstead(guide, problem, steps);
+      return changed && inGuide(changed.text, `Replaced the download of release ${changed.release} with the git clone that the guide shows elsewhere. That is the project's newest code, not a release.`);
     }
 
     case "sklearn-name": {
@@ -243,7 +382,7 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         .filter((v) => /^\d+(\.\d+)*$/.test(v) && compare(v, pin[2]) > 0)
         .sort(compare)[0];
       if (!next) return null;
-      const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}==${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
+      const changed = changeFiles(files, (text) => text.replace(new RegExp(`(?<![\\w.-])${escape(pin[1])}[ \\t]*==[ \\t]*${escape(pin[2])}(?![\\w.])`, "gi"), `${pin[1]}==${next}`));
       return changed && { description: `Changed ${pin[1]} from ${pin[2]} to ${next}, the closest newer version this Python can install.`, files: changed };
     }
 
@@ -253,19 +392,12 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
       const version = known ?? Object.entries(files).filter(([path]) => isRequirements(path)).map(([, text]) => text.match(new RegExp(`^${escape(name)}[ \\t]*==[ \\t]*([\\w.]+)`, "im"))?.[1]).find(Boolean);
       if (!version) return null;
       const { python } = problem.diagnosis;
-      const pin = new RegExp(`^(${escape(name)})[ \\t]*==[ \\t]*${escape(version)}(?=[ \\t]*(?:#.*)?\\r?$)`, "gim");
-      // The tested version stays for every Python where it still works.
-      const split = new RegExp(`^(${escape(name)}==${escape(version)}; python_version < ")[\\d.]+("\\n${escape(name)}>=${escape(version)}; python_version >= ")[\\d.]+(?=")`, "gim");
-      const changed = changeFiles(files, (text, path) =>
-        isRequirements(path)
-          ? text.replace(split, `$1${python}$2${python}`).replace(pin, `$1==${version}; python_version < "${python}"\n$1>=${version}; python_version >= "${python}"`)
-          : text,
-      );
+      const changed = loosenPin(files, name, version, python!);
       return changed && { description: `Kept ${name} ${version} for older Python versions, and allowed newer ones from Python ${python}.`, files: changed };
     }
 
     case "numpy-removed":
-      return /^(float|int|bool|object|str|complex|long|unicode)$/.test(subject ?? "")
+      return NUMPY_ALIAS.test(subject ?? "")
         ? limitNumpy(project, problem, steps, "1.24", "3.12")
         : limitNumpy(project, problem, steps, "2");
     case "numpy-ragged":
@@ -274,7 +406,13 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
     case "missing-file": {
       // The script is in the project, only in another folder. One place to look leaves no doubt.
       const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
-      if (!script || !subject!.endsWith(script)) return null;
+      if (!script || !subject!.endsWith(script)) {
+        // The guide may name the command that gets the data, but only in a sentence far from this step.
+        const mentioned = guide.split("\n").filter((line) => /\bdownload/i.test(line)).flatMap((line) => [...line.matchAll(/`((?:make|bash|sh|python3?) [\w./-]+)`/g)].map((m) => m[1]));
+        const unused = [...new Set(mentioned)].filter((c) => !steps.some((s) => s.commands.includes(c)));
+        if (unused.length !== 1) return null;
+        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
+      }
       const places = project.tree.filter((p) => p.endsWith(`/${script}`));
       if (places.length !== 1 || project.tree.includes(script)) return null;
       const folder = places[0].slice(0, -script.length - 1);
@@ -282,6 +420,12 @@ export function proposeFix(project: Project, problem: Problem, steps: GuideStep[
         changeLines(guide, problem.command, (prefix, line) => [`${prefix}cd ${folder}`, line]),
         `Added cd ${folder}, the folder that holds ${script}.`,
       );
+    }
+
+    case "missing-library": {
+      const packages = LIBRARY_PACKAGES[subject!.split(".so")[0]];
+      const added = packages ? addInstall(project, problem, steps, () => `sudo apt install -y ${packages}`) : null;
+      return added && { description: `Added the missing system packages ${packages}.`, files: added };
     }
 
     case "missing-program":
