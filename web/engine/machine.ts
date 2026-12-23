@@ -128,7 +128,8 @@ export class Container {
     const pipConf = [
       "[global]",
       ...(ca ? ["cert = /etc/ssl/certs/ca-certificates.crt"] : []),
-      ...(index ? [`index-url = ${index}`, `trusted-host = ${new URL(index).hostname}`] : []),
+      // The mirror already keeps the downloads. A second copy only fills the disk.
+      ...(index ? [`index-url = ${index}`, `trusted-host = ${new URL(index).hostname}`, "no-cache-dir = true"] : []),
     ].join("\n");
     if (ca || index)
       await run("docker", ["exec", "--user", "root", "--env", `PIP_CONF=${pipConf}`, name, "sh", "-c",
