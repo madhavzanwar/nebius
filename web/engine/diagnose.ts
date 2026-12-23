@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "no-set" | "other";
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -172,6 +172,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /module 'tensorflow\.compat\.v2' has no attribute '__internal__'/,
+    kind: "guide",
+    name: "keras-too-new",
+    explain: () => ({
+      title: "keras is newer than TensorFlow",
+      cause: "keras is a package of its own. Without a limit, pip installs one that the older TensorFlow here cannot work with.",
+      fix: "Limit keras to a version older than 2.4.",
+    }),
+  },
+  {
     pattern: /cannot import name '(multi_gpu_model)' from '(?:tensorflow\.)?keras\.utils/,
     kind: "guide",
     name: "tensorflow-2.3",
@@ -319,7 +329,7 @@ const RULES: Rule[] = [
     kind: "guide",
     name: "missing-file",
     explain: (m) => ({
-      title: `${(m[1] ?? m[2] ?? m[3]).split("/").pop()} does not exist`,
+      title: `${(m[1] ?? m[2] ?? m[3]).split("/").filter(Boolean).pop()} does not exist`,
       cause: "The command uses a file or folder that is not there at this point in the guide.",
       fix: "Correct the path, or add the step that creates the file.",
     }),

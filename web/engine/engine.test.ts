@@ -377,6 +377,20 @@ describe("fixing a guide", () => {
     expect(fixed.commands.slice(2)).toEqual(["pip install -r requirements.txt", "python3 - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE"]);
   });
 
+  it("corrects the path of a folder, also from inside another one", () => {
+    const tree = ["tasks/adding/main.py", "tasks/copy/main.py", "docs/copy.md"];
+    const guide = (first: string) => block(`${first}\npython a.py\n\ncd copy/\npython main.py`);
+    const error = (folder: string) => `bash: line 6: cd: ${folder}: No such file or directory`;
+    expect(fix(guide("cd adding/"), "cd adding/", error("adding/"), {}, tree)!.after["README.md"]).toBe(guide("cd tasks/adding"));
+    expect(fix(guide("cd tasks/adding"), "cd copy/", error("copy/"), {}, tree)!.after["README.md"]).toContain("cd ../copy\n");
+    expect(fix(guide("cd nowhere/"), "cd nowhere/", error("nowhere/"), {}, tree)).toBeNull();
+  });
+
+  it("limits keras when it is newer than TensorFlow", () => {
+    const fixed = fix(block("pip install tiny-model\npython a.py"), "python a.py", "AttributeError: module 'tensorflow.compat.v2' has no attribute '__internal__'");
+    expect(fixed!.commands).toEqual(expect.arrayContaining(['pip install "keras<2.4"']));
+  });
+
   it("installs a package that the project's own setup file names", () => {
     const missing = (setup: string) => fix(block("pytest tests"), "pytest tests", "E   ModuleNotFoundError: No module named 'some_helper'", { "setup.py": setup });
     expect(missing('TESTS = ["pytest", "some_helper>=1"]')!.commands).toContain("pip install some_helper");

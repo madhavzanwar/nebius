@@ -1,3 +1,4 @@
+import { posix as path } from "node:path";
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
 import { ENV_TOOL, type GuideStep, guidePython } from "./guide";
@@ -308,6 +309,25 @@ function useOldTensorflow(project: Project, steps: GuideStep[], rule: keyof type
   return text ? { description: `Created the environment with Python ${python}, which uv installs, and installed ${pinned ? `a protobuf that fits ${name}` : name} there first.`, files: { [project.guidePath]: text }, python } : null;
 }
 
+/** Corrects a `cd` into a folder that is in the project only once, but in another place. */
+function correctFolder(project: Project, problem: Problem, steps: GuideStep[], wrong: string): Fix | null {
+  const folders = [...new Set(project.tree.flatMap((p) => p.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))))];
+  const places = folders.filter((f) => f === wrong || f.endsWith(`/${wrong}`));
+  const commands = steps.flatMap((s) => s.commands);
+  const cloned = commands.findIndex((c) => c.startsWith("git clone "));
+  if (places.length !== 1 || cloned < 0) return null;
+  // Where the guide is at this point, counted from the project's folder that the first `cd` enters
+  let here = "";
+  for (const c of commands.slice(cloned + 2, commands.indexOf(problem.command))) {
+    const to = c.match(/^cd\s+(\S+)$/)?.[1];
+    if (to) here = path.join(here, to);
+  }
+  if (/^(\/|~|\.\.)|[$]/.test(here)) return null;
+  const right = path.relative(path.join("/", here), path.join("/", places[0]));
+  const text = right && changeLines(project.files[project.guidePath], problem.command, (_, line) => [line.replace(/\bcd\s+\S+/, `cd ${right}`)]);
+  return text ? { description: `Corrected the path of the folder ${wrong} to ${right}.`, files: { [project.guidePath]: text } } : null;
+}
+
 /** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
 function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
   const { rule, subject, python } = problem.diagnosis;
@@ -499,7 +519,14 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
 
+    case "keras-too-new": {
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install "keras<2.4"`);
+      return added && { description: "Added a step that limits keras to a version that fits the older TensorFlow.", files: added };
+    }
+
     case "missing-file": {
+      const wrong = problem.command.match(/^cd\s+(?:\.\/)?([\w./-]*\w)\/?$/)?.[1];
+      if (wrong) return correctFolder(project, problem, steps, wrong);
       // The script is in the project, only in another folder. One place to look leaves no doubt.
       const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
       if (!script || !subject!.endsWith(script)) {
