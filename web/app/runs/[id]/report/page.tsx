@@ -8,11 +8,11 @@ import { RunHeader } from "@/components/run-header";
 import { buttonClass } from "@/components/ui";
 import { findRun } from "@/engine/store";
 import { toPatch } from "@/lib/diff";
-import { countStatus, machineName, passCount, replay } from "@/lib/run";
-import { sampleEvents, samplePlan, sampleReport } from "@/lib/sample";
+import { countStatus, EXAMPLE_ID, machineName, passCount, replay } from "@/lib/run";
+import { example } from "@/lib/example";
 
 async function load(id: string) {
-  if (id === samplePlan.id) return { plan: samplePlan, report: sampleReport, events: sampleEvents, done: true };
+  if (id === EXAMPLE_ID) return { ...example, done: true };
   return findRun(id);
 }
 

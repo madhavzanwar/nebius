@@ -2,7 +2,7 @@
 
 Paste a link to an AI project. Its setup guide is followed step by step on fresh CPU and GPU machines, broken steps are found, and the guide is fixed and tested again.
 
-**Status:** real projects are tested on two CPU machines. Failures are explained and fixed by fixed rules first and by Nemotron after that, and every fix is tested again on new machines. The Nemotron calls are written but have only run against stand-in answers so far. GPU machines are not connected yet. The sample run is scripted.
+**Status:** real projects are tested on two CPU machines. Failures are explained and fixed by fixed rules first and by Nemotron after that, and every fix is tested again on new machines. The Nemotron calls are written but have only run against stand-in answers so far. GPU machines are not connected yet. The homepage shows a recording of a real run on [tkipf/pygcn](https://github.com/tkipf/pygcn).
 
 ## Run it
 
@@ -15,7 +15,7 @@ npm run machines   # builds the Ubuntu test machines, once
 npm run dev
 ```
 
-Open http://localhost:3000. Without Docker, the sample run still works.
+Open http://localhost:3000. Without Docker, the recorded run on the homepage still works.
 
 Testing a project runs its code. Each machine is a throwaway container, and the machines of one run share only their pip downloads. Every machine has limits on memory, CPU and processes, and it gets no keys and no files from the host. It can still reach the network, so keep the server on your own computer and do not open it to the internet.
 
@@ -98,7 +98,7 @@ npm run build
 | `web/engine/findings.ts` | Tracks which problems are really gone after a fix |
 | `web/engine/engine.ts` | Tests, fixes and tests again, then picks the best guide |
 | `web/lib/run.ts` | The events the test engine sends, and how the UI reads them |
-| `web/lib/sample.ts` | The made-up project and scripted run |
+| `web/lib/example-run.json` | The recorded real run on the homepage, as the engine saved it. Only its id was changed |
 
 ## License
 

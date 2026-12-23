@@ -92,7 +92,6 @@ export async function startRun(repo: string): Promise<string> {
       id: randomUUID().slice(0, 8),
       repo,
       commit: commit.slice(0, 7),
-      sample: false,
       machines: MACHINES.map(({ image: _, ...machine }) => machine),
       steps: names(steps),
     },

@@ -1,6 +1,6 @@
 /**
  * The contract between the test engine and the UI. The engine emits RunEvents in order;
- * the UI folds them into a RunState. The sample run uses exactly the same path.
+ * the UI folds them into a RunState. The recorded run uses exactly the same path.
  */
 export type StepStatus = "waiting" | "running" | "passed" | "failed" | "untested" | "skipped";
 export type LogLevel = "command" | "output" | "error" | "success";
@@ -39,11 +39,13 @@ export interface Finding {
   evidence: { attempt: number; machine: string; step: string; text: string };
 }
 
+/** The recorded run that the homepage shows. Runs of the engine have eight hexadecimal digits instead. */
+export const EXAMPLE_ID = "example";
+
 export interface RunPlan {
   id: string;
   repo: string;
   commit: string;
-  sample: boolean;
   machines: Machine[];
   steps: Step[];
 }

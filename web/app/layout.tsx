@@ -34,8 +34,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </svg>
               {site.name}
             </Link>
-            <Link href="/runs/sample" className="py-2 text-muted transition-colors hover:text-ink">
-              Sample run
+            <Link href="/runs/example" className="py-2 text-muted transition-colors hover:text-ink">
+              Example run
             </Link>
           </nav>
         </div>
