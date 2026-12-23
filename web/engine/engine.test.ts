@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
-import { afterCut, fixRound, testMachine } from "./engine";
+import { diffLines } from "@/lib/diff";
+import { afterCut, fixRound, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { forMachine, guidePython, packageName, readGuide, withImport } from "./guide";
 import { Container, Downloads, isDownloading, MACHINES } from "./machine";
+import { networkRules } from "./network";
+import { findPictures } from "./pictures";
 import { choosePython, fits, namedPythons } from "./python";
 import type { Run } from "./store";
 
@@ -640,6 +643,45 @@ describe("choosing another Python", () => {
     const next = await fixRound(project, both, steps, new Findings(), 0, ask);
     expect(next.files["README.md"]).toContain("--python 3.9 ");
     expect(next.files["requirements.txt"]).toBe("numpy==1.24.1\n");
+  });
+});
+
+describe("keeping strangers' code in its place", () => {
+  it("opens the web and what the server's settings name, and nothing else", () => {
+    const rules = networkRules([{ ip: "172.17.0.1", port: 5000 }]).split("\n").filter((l) => / -A /.test(l));
+    const split = rules.findLastIndex((l, i) => i < rules.length - 1 && l.endsWith("GSC-NEW -j REJECT")) + 1;
+    const [host, web] = [rules.slice(0, split), rules.slice(split)];
+    // Nothing on the host itself is open but DNS and the mirror.
+    expect(host.filter((l) => /(RETURN|ACCEPT)$/.test(l))).toEqual([expect.stringContaining("ESTABLISHED"), expect.stringContaining("udp --dport 53"), expect.stringContaining("tcp --dport 53"), expect.stringContaining("--ctorigdst 172.17.0.1 --ctorigdstport 5000")]);
+    const at = (text: string) => web.findIndex((l) => l.includes(text));
+    for (const range of ["10.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]) {
+      expect(at(`-d ${range} -j REJECT`)).toBeGreaterThan(0);
+      expect(at(`-d ${range} -j REJECT`)).toBeLessThan(at("--dports 80,443"));
+    }
+    expect(web.at(-1)).toMatch(/GSC-NEW -j REJECT$/);
+  });
+
+  it("reads a guide that was made to be slow in little time", () => {
+    const long = 280_000;
+    const started = performance.now();
+    for (const text of ["![".repeat(long / 2), "<img ".repeat(long / 5), "```bash\npip install x " + " ".repeat(long) + "x\n```", "python 3 ".repeat(long / 9)]) {
+      readGuide(text, "a/b", "abc");
+      findPictures(text, ["a.png"], "a/b");
+      namedPythons({ "README.md": text });
+    }
+    const many = "a\n".repeat(long / 2);
+    diffLines(many, `b\n${many}c`);
+    hiddenError(Array.from({ length: 10_000 }, (_, i) => ({ level: "output" as const, text: `Error: cannot read ${"x".repeat(i % 90)}` })), "3.12");
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  it("starts no more tests than allowed when many requests come at once", async () => {
+    // Without a PATH there is no Docker, so none of them gets any further than that.
+    vi.stubEnv("PATH", "");
+    const answers = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => startRun(`a/b${i}`)));
+    expect(answers.every((a) => a.status === "rejected")).toBe(true);
+    expect(answers.filter((a) => /are being tested right now/.test(String((a as PromiseRejectedResult).reason)))).toHaveLength(4);
+    vi.unstubAllEnvs();
   });
 });
 

@@ -389,8 +389,11 @@ export function failedDownload(log: LogLine[]): Diagnosis | null {
   };
 }
 
+const MAX_LINE = 500;
+
 export function diagnose(log: LogLine[], python: string): Diagnosis {
-  const output = log.filter((l) => l.level !== "command").map((l) => l.text);
+  // The start of a line says what is wrong. Searching all of a very long one takes too long.
+  const output = log.filter((l) => l.level !== "command").map((l) => l.text.slice(0, MAX_LINE));
   const first = oldPin(output, python) ?? failedDownload(log);
   if (first) return first;
   for (const rule of RULES) {
@@ -428,12 +431,15 @@ export function hiddenError(log: LogLine[], python: string): Diagnosis | null {
     if (level === "command" || level === "success" || !text.trim()) continue;
     // Python prints this and a traceback when it cleans up at the end. The work is done by then.
     if (/^Exception ignored in/.test(text)) ignored = true;
-    else if (!ignored) lines.push(text.trim());
+    else if (!ignored) lines.push(text.trim().slice(0, MAX_LINE));
     else if (/^(?:\w+\.)*\w*(?:Error|Exception)\b/.test(text)) ignored = false;
   }
   const isError = (line: string) => SAYS_ERROR.test(line) && !HARMLESS.test(line);
   const errors = lines.filter(isError);
-  const times = (line: string) => errors.filter((e) => e.replace(/\d+/g, "0") === line.replace(/\d+/g, "0")).length;
+  const plain = (line: string) => line.replace(/\d+/g, "0");
+  const counts = new Map<string, number>();
+  for (const e of errors) counts.set(plain(e), (counts.get(plain(e)) ?? 0) + 1);
+  const times = (line: string) => counts.get(plain(line)) ?? 0;
   const text = lines.slice(-3).findLast(isError) ?? errors.findLast((e) => times(e) >= 3);
   if (!text) return null;
   const count = times(text);

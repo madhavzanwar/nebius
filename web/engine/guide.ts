@@ -93,7 +93,7 @@ export const guidePython = (steps: GuideStep[]): string | null =>
   steps.flatMap((s) => s.commands).map((c) => c.match(/\buv venv\b.*\s--python[ =](3\.\d+)/)?.[1]).findLast(Boolean) ?? null;
 
 function shellCommands(block: string): string[] {
-  let lines = block.replace(/\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
+  let lines = block.replace(/(?<!\s)\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
   const prompted = lines.filter((l) => /^\s*\$\s+\S/.test(l));
   if (prompted.length > 0) lines = prompted.map((l) => l.replace(/^\s*\$\s+/, ""));
   lines = lines.map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*#/.test(l));
@@ -142,6 +142,9 @@ function fromRst(text: string): string {
   return out.join("\n");
 }
 
+/** Longer lines are not read, because the patterns need too much time for them. */
+export const MAX_LINE = 4000;
+
 function readSections(markdown: string): Section[] {
   const sections: Section[] = [{ heading: "", commands: [] }];
   const current = () => sections[sections.length - 1];
@@ -156,7 +159,9 @@ function readSections(markdown: string): Section[] {
   };
 
   const source = /^\.\. [\w-]+::/m.test(markdown) ? fromRst(markdown) : markdown;
-  for (const line of source.split(/\r?\n/)) {
+  for (const long of source.split(/\r?\n/)) {
+    // Nobody types a line this long. It is data, such as a picture.
+    const line = long.length > MAX_LINE ? "" : long;
     if (fence) {
       if (line.trim().startsWith(fence.marker)) {
         const body = fence.lines.join("\n");

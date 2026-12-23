@@ -26,7 +26,8 @@ const NEXT_TO_PYTHON = new RegExp(String.raw`[^\n]*?python[\s:=-]*(?:version)?[\
 
 /** The versions a project names: the ones it is tested with, and the ones its guide and package data mention. */
 export function namedPythons(files: Files): string[] {
-  const found = Object.entries(files).flatMap(([path, text]) => {
+  const found = Object.entries(files).flatMap(([path, whole]) => {
+    const text = whole.split("\n").filter((l) => l.length <= 1000).join("\n");
     if (path === ".python-version") return [...text.matchAll(/^3\.(\d+)/gm)];
     // py38 and py{36,38}
     if (path === "tox.ini") return [...text.matchAll(/(?:\bpy|[{,])3(\d{1,2})(?=[,}\s-]|$)/gm)];
