@@ -39,6 +39,10 @@ Many guides show a command for a GPU and further down the same one for a CPU, wi
 
 An install without errors does not show that a project works. When a guide runs nothing, the checker also imports the project's own package, and the log says that this step is ours.
 
+## Errors that a program hides
+
+Some programs catch every error, print it and end as if all was well. A demo does not count as working when its last words are an error, when it printed the same error again and again, or when a download in it failed. Measured values such as `Mean Squared Error: 13.2`, well-known harmless messages and a single error on the way do not count.
+
 ## How a fix is made
 
 1. Fixed rules solve the problems they know with the smallest change. For the rest, Nemotron on Nebius Token Factory reads the log and the guide, explains the cause and may propose a change.

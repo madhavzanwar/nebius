@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, diagnoseTimeout, failedDownload, isErrorLine } from "./diagnose";
+import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { afterCut, fixRound, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
@@ -214,6 +214,28 @@ describe("explaining a failure", () => {
     expect(diagnoseTimeout([{ level: "output", text }, trying], "pip install -r requirements.txt", 30, "3.10")).toMatchObject({ kind: "guide", rule: "no-set", text });
     // pip had made its choice, so only the download was slow.
     expect(diagnoseTimeout([{ level: "output", text }, trying, ...slow], "pip install -r requirements.txt", 30, "3.10").kind).toBe("untested");
+  });
+
+  describe("an error that a program hides", () => {
+    const hidden = (...lines: string[]) => hiddenError(lines.map((text) => ({ level: "output" as const, text })), "3.10");
+    const half = "Error \"slow_conv2d_cpu\" not implemented for 'Half'";
+
+    it("is found when it is the last thing the program says", () => {
+      expect(hidden("Loading", "Error: could not read a.png", "Try another folder.")).toMatchObject({ kind: "unknown", title: "The program hides an error", text: "Error: could not read a.png" });
+      expect(hidden("Testing 0", "ModuleNotFoundError: No module named 'numpy'")).toMatchObject({ rule: "missing-module", kind: "guide" });
+    });
+
+    it("is found when it came again and again, even if the program then says it is done", () => {
+      expect(hidden("Testing 0", half, "Testing 1", half, "Testing 2", half, "a", "b", "Done.")).toMatchObject({ kind: "untested", title: "This step needs a GPU", cause: expect.stringContaining("3 times"), text: half });
+    });
+
+    it("is not made out of measured values, one error on the way, or messages that mean nothing", () => {
+      expect(hidden("Mean Squared Error: 13.2", "Error: 0.31", "MeanAbsoluteError: 0.2", "ERROR rate: 5%")).toBeNull();
+      expect(hidden("Error: no cache found", "Epoch 1", "Epoch 2", "Epoch 3")).toBeNull();
+      expect(hidden(...Array(4).fill("Failed to download (trying next):"), "Done")).toBeNull();
+      expect(hidden(...Array(5).fill("AttributeError: 'MessageFactory' object has no attribute 'GetPrototype'"))).toBeNull();
+      expect(hidden("Saved.", "Exception ignored in: <function Pool.__del__ at 0x7f>", "Traceback (most recent call last):", "TypeError: 'NoneType' object is not callable")).toBeNull();
+    });
   });
 
   it("marks only real error lines", () => {

@@ -45,6 +45,15 @@ export const NUMPY_ALIAS = /^(float|int|bool|object|str|complex|long|unicode)$/;
 /** The first rule that matches wins, so exact causes come before general ones. */
 const RULES: Rule[] = [
   {
+    pattern: /RuntimeError: "\w+" not implemented for 'Half'/,
+    kind: "untested",
+    explain: () => ({
+      title: "This step needs a GPU",
+      cause: "It computes with half precision, which this PyTorch does not support on a CPU, and this machine has only a CPU.",
+      fix: "Test it on a GPU machine. If the project has an option for full precision, the guide should show it for a CPU.",
+    }),
+  },
+  {
     pattern: /Torch not compiled with CUDA enabled|No CUDA GPUs are available|Found no NVIDIA driver|libcuda\.so|CUDA_HOME environment variable is not set|no NVIDIA GPU detected|Attempting to deserialize object on a CUDA device/i,
     kind: "untested",
     explain: () => ({
@@ -399,6 +408,40 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     fix: "Read the log, then correct the guide or the project.",
     text: (output.findLast((l) => LOOKS_LIKE_ERROR.test(l) && !PIP_SUMMARY.test(l)) ?? output.findLast((l) => LOOKS_LIKE_ERROR.test(l)) ?? output.findLast((l) => l.trim()) ?? "No output").trim(),
   };
+}
+
+/** A line where a program says that something went wrong */
+const SAYS_ERROR = /^\s*(?:(?:\w+\.)*\w*(?:Error|Exception):\s+\S|(?:Error|ERROR|Exception)\b[:!]?\s+\S|(?:Failed|FAILED) to\s)/;
+/** A measured value, such as `Error: 0.31`, or a message that programs print while all is well */
+const HARMLESS =
+  /(?:Error|ERROR)\b[^"']*?[:=\s]\s*(?:[-+]?\d*\.\d+(?:e[-+]?\d+)?|[-+]?\d+)\s*%?\s*$|\berror (?:rate|bars?)\b|HSTS|MessageFactory|_ARRAY_API not found|dependency resolver|\b(?:try(?:ing)?|retry(?:ing)?) (?:the )?(?:next|again|another)\b|\bretrying\b/i;
+
+/**
+ * Finds the error of a program that reported it and then ended, or went on, as if all was well. It counts
+ * when it is the last thing the program says, or when the same one came again and again. A single error on
+ * the way is not enough, because many programs try something and then have another way.
+ */
+export function hiddenError(log: LogLine[], python: string): Diagnosis | null {
+  const lines: string[] = [];
+  let ignored = false;
+  for (const { level, text } of log) {
+    if (level === "command" || level === "success" || !text.trim()) continue;
+    // Python prints this and a traceback when it cleans up at the end. The work is done by then.
+    if (/^Exception ignored in/.test(text)) ignored = true;
+    else if (!ignored) lines.push(text.trim());
+    else if (/^(?:\w+\.)*\w*(?:Error|Exception)\b/.test(text)) ignored = false;
+  }
+  const isError = (line: string) => SAYS_ERROR.test(line) && !HARMLESS.test(line);
+  const errors = lines.filter(isError);
+  const times = (line: string) => errors.filter((e) => e.replace(/\d+/g, "0") === line.replace(/\d+/g, "0")).length;
+  const text = lines.slice(-3).findLast(isError) ?? errors.findLast((e) => times(e) >= 3);
+  if (!text) return null;
+  const count = times(text);
+  const how = `The program printed this ${count > 1 ? `${count} times` : "at the end"} and carried on as if it had worked, without an error code.`;
+  // Many programs catch the error and print only its message.
+  const known = diagnose([{ level: "error", text: text.replace(/^(?:Error|ERROR):?\s+/, "RuntimeError: ") }], python);
+  if (known.rule !== "other" || known.kind === "untested") return { ...known, cause: `${known.cause} ${how}`, text };
+  return { kind: "unknown", rule: "other", title: "The program hides an error", cause: how, fix: "Read the log, then correct the guide or the project. The program should also stop with an error code.", text };
 }
 
 /** Explains an install that reached the time limit. pip says so itself when it is still searching for versions. */
