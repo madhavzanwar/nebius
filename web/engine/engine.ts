@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
@@ -385,7 +385,14 @@ export async function testMachine(
               outcome = await follow();
             }
           }
-          const works = outcome === "passed" || (outcome === "timeout" && step.kind === "run");
+          let failing = outcome === "timeout" && step.kind === "run" && showsFailedTest(log.slice(from));
+          if (failing) {
+            write("output", "A test failed before the time limit. The tests run again and stop at the first failure, to show its reason.");
+            from = log.length;
+            outcome = await container.exec(`export PYTEST_ADDOPTS=-x\n${typed}`, limit, (text) => write(isErrorLine(text) ? "error" : "output", text));
+            failing = outcome !== "failed";
+          }
+          const works = !failing && (outcome === "passed" || (outcome === "timeout" && step.kind === "run"));
           // A demo without its data, or one that only prints errors, shows nothing, even when it ends without an error code.
           const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? hiddenError(log.slice(from), python)) : null;
           if (outcome === "passed" && !broken) continue;
@@ -395,7 +402,7 @@ export async function testMachine(
             continue;
           }
           const late = outcome === "downloading";
-          const found: Diagnosis = broken ??
+          const found: Diagnosis = broken ?? (failing ? failedTests(command) : null) ??
             (outcome === "timeout" || late
               ? diagnoseTimeout(log.slice(from), command, (late ? SETUP_LIMIT : limit) / 60, python, late)
               : afterCut(diagnose(log.slice(from), python), cutShort));

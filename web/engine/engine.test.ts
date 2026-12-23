@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
+import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
 import { diffLines } from "@/lib/diff";
 import { afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
@@ -384,6 +384,12 @@ describe("fixing a guide", () => {
     expect(fix(guide("cd adding/"), "cd adding/", error("adding/"), {}, tree)!.after["README.md"]).toBe(guide("cd tasks/adding"));
     expect(fix(guide("cd tasks/adding"), "cd copy/", error("copy/"), {}, tree)!.after["README.md"]).toContain("cd ../copy\n");
     expect(fix(guide("cd nowhere/"), "cd nowhere/", error("nowhere/"), {}, tree)).toBeNull();
+  });
+
+  it("sees a failed test before the tests are done", () => {
+    const shows = (text: string) => showsFailedTest([{ level: "output", text }]);
+    for (const text of ["tests/attr/test_llm.py .........FF.... [ 43%]", "tests/a.py E", "..F.s [ 10%]", "tests/a.py::test_b FAILED [ 2%]", "test_a (tests.b.C) ... FAIL"]) expect(shows(text), text).toBe(true);
+    for (const text of ["tests/a.py ..s.x [ 43%]", "tests/a.py ", "Epoch 1 [ 10%]", "python F.py F", "tests/a.py::test_b PASSED"]) expect(shows(text), text).toBe(false);
   });
 
   it("brings Keras 2 back for code that Keras 3 broke", () => {

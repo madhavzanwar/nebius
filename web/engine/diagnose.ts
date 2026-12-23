@@ -511,6 +511,21 @@ export function hiddenError(log: LogLine[], python: string): Diagnosis | null {
 }
 
 /** Explains an install that reached the time limit. pip says so itself when it is still searching for versions. */
+/** pytest shows only an F for a test that fails, and says why at the very end. */
+export const showsFailedTest = (log: LogLine[]): boolean =>
+  log.some((l) => /^\S+\.py [.sxX]*[FE][.sxXFE]*(\s+\[\s*\d+%\])?\s*$|^[.sxX]*[FE][.sxXFE]*\s+\[\s*\d+%\]\s*$|^\S+::\S.* FAILED\b|^test\w* \(.*\.\.\. (FAIL|ERROR)$/.test(l.text));
+
+export function failedTests(command: string): Diagnosis {
+  return {
+    kind: "unknown",
+    rule: "other",
+    title: "Some of the project's own tests fail",
+    cause: "The tests were still running at the time limit, and at least one had failed by then.",
+    fix: "Read the log, then correct the test or the project.",
+    text: command,
+  };
+}
+
 export function diagnoseTimeout(log: LogLine[], command: string, minutes: number, python: string, downloading = false): Diagnosis {
   const searching = log.findLast((l) => /^\s*INFO: (?:pip is still looking at multiple versions of|This is taking longer than usual)/.test(l.text));
   // These lines, without an indent, come after pip has made its choice. From there on it is only slow.
