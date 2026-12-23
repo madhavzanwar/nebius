@@ -392,6 +392,21 @@ describe("fixing a guide", () => {
     for (const text of ["tests/a.py ..s.x [ 43%]", "tests/a.py ", "Epoch 1 [ 10%]", "python F.py F", "tests/a.py::test_b PASSED"]) expect(shows(text), text).toBe(false);
   });
 
+  it("follows a block that installs and runs in its own order", () => {
+    const commands = read(block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install torch\ncd src\nbash make.sh\ncd ../\ncp examples/a.py ./\npython a.py")).flatMap((s) => s.commands);
+    expect(commands.slice(-6)).toEqual(["pip install torch", "cd src", "bash make.sh", "cd ../", "cp examples/a.py ./", "python a.py"]);
+  });
+
+  it("reads what is typed at the prompt of Python after $ python", () => {
+    const guide = block("$ git clone https://github.com/acme/Tiny-Model\n$ cd Tiny-Model\n$ pip install .\n$ python\n>>> from tiny import Model\n>>> Model()\n<Model>");
+    expect(read(guide).at(-1)!.commands).toEqual(["python3 - <<'END_OF_EXAMPLE'\nfrom tiny import Model\nModel()\nEND_OF_EXAMPLE"]);
+  });
+
+  it("takes the first way to install out of a block written in HTML", () => {
+    const steps = read(`# Install\n<pre>\npip install tiny-model\n<i>or</i>\nconda install -c conda-forge tiny-model\n</pre>\n### GPU\n<pre>\npip install "tiny-model[cuda]"\n</pre>\n# Example\n${block("import tiny\ntiny.run()", "python")}`);
+    expect(steps.flatMap((s) => s.commands).filter((c) => / install /.test(c))).toEqual(["pip install tiny-model"]);
+  });
+
   it("brings Keras 2 back for code that Keras 3 broke", () => {
     const fixed = fix(block("$ pip install tiny-model\n$ python a.py"), "python a.py", "ValueError: Argument(s) not recognized: {'lr': 0.002}")!;
     expect(fixed.after["README.md"]).toBe(block("$ pip install tiny-model\n$ pip install tf_keras\n$ export TF_USE_LEGACY_KERAS=1\n$ python a.py"));

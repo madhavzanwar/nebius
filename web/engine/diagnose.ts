@@ -110,6 +110,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /assert len\(weights\) == expected_node_count/,
+    kind: "guide",
+    name: "old-pip",
+    explain: (_, python) => ({
+      title: "The pip of a new environment stops with a fault of its own",
+      cause: `The pip that comes with Python ${python} cannot put these packages in order. Newer versions of pip can.`,
+      fix: "Upgrade pip before the first install.",
+    }),
+  },
+  {
     pattern: /ContextualVersionConflict: \(([\w.-]+) /,
     kind: "guide",
     name: "old-pip",
@@ -203,7 +213,7 @@ const RULES: Rule[] = [
   },
   {
     // Parts of TensorFlow 1 that version 2 no longer has, or a version 1 that this Python cannot install
-    pattern: /module 'tensorflow' has no attribute '(app|placeholder|Session|InteractiveSession|contrib|flags|get_variable|variable_scope|ConfigProto|GPUOptions|global_variables_initializer|set_random_seed|reset_default_graph|get_default_graph|log|layers|logging|gfile|truncated_normal|random_normal|trainable_variables|summary\.FileWriter)'|No module named 'tensorflow\.(contrib|examples)\b|No matching distribution found for (tensorflow(?:-gpu)?==1\.[\d.]+)/,
+    pattern: /module 'tensorflow' has no attribute '(app|placeholder|Session|InteractiveSession|contrib|flags|get_variable|variable_scope|ConfigProto|GPUOptions|global_variables_initializer|set_random_seed|reset_default_graph|get_default_graph|log|layers|logging|gfile|truncated_normal|random_normal|trainable_variables|summary\.FileWriter)'|No module named 'tensorflow\.(contrib|examples)\b|No matching distribution found for (tensorflow(?:-gpu)?(?:==1\.[\d.]+|<=?(?:1\.[\d.]+|2(?:\.0)*)(?![\d.])))/,
     kind: "guide",
     name: "tensorflow-1",
     explain: (m, python) => ({

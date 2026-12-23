@@ -67,6 +67,8 @@ const madeNames = (code: string): string[] =>
     defined ? [defined] : (imported ?? assigned).split(",").map((n) => n.trim().split(/\s+as\s+/).pop()!.split(".")[0]).filter(Boolean),
   );
 const EXAMPLE = /^python3 - <<'END_OF_EXAMPLE'\n([\s\S]*)\nEND_OF_EXAMPLE$/;
+/** What someone typed at the `>>>` prompt of Python, without the answers */
+const fromSession = (text: string) => text.split(/\r?\n/).flatMap((l) => l.match(/^\s*(?:>>>|\.\.\.)(?: (.*))?$/)?.slice(1).map((c) => c ?? "") ?? []).join("\n");
 const exampleCommand = (code: string) => `python3 - <<'END_OF_EXAMPLE'\n${code}\nEND_OF_EXAMPLE`;
 /** Stands between examples that only work together */
 export const NEXT_EXAMPLE = "\n# The guide's next example:\n";
@@ -112,18 +114,21 @@ function shellCommands(text: string): string[] {
   const block = text.split("\n").filter((l) => !OTHER_SYSTEM.test(l)).join("\n");
   let lines = block.replace(/(?<!\s)\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
   const prompted = lines.filter((l) => /^\s*\$\s+\S/.test(l));
-  if (prompted.length > 0) lines = prompted.map((l) => l.replace(/^\s*\$\s+/, ""));
+  // `$ python` with `>>>` below it is an example, and nothing to run without it.
+  const typed = fromSession(block);
+  const example = prompted.some((l) => /^\s*\$\s+python3?\s*$/.test(l)) && typed && !hasBlanks(typed) && !isPart(typed) ? [exampleCommand(typed)] : [];
+  if (prompted.length > 0) lines = prompted.map((l) => l.replace(/^\s*\$\s+/, "")).filter((l) => !/^python3?\s*$/.test(l));
   // "# or use a container:" starts another way to install.
   const or = lines.findIndex((l) => /^\s*#\s*(or|alternatively)\b/i.test(l));
   const firstWay = or > 0 ? lines.slice(0, or).filter((l) => l.trim() && !/^\s*#/.test(l)) : [];
   if (firstWay.length > 0 && firstWay.every((l) => PROGRAMS.test(l.trim()) && classify(l.trim()) !== "run")) lines = firstWay;
   lines = lines.map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*#/.test(l));
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return example;
   if (prompted.length === 0 && !PROGRAMS.test(lines[0].trim()) && !/^(for|while|if) .*(do|then)$/.test(lines[0].trim())) return [];
   if (COMPOUND.test(lines.join("\n"))) return [lines.join("\n")];
   lines = lines.map((l) => l.trim().replace(/\s+#\s.*$/, ""));
   // Without prompts, a line that is not a command means the block also shows output.
-  return prompted.length > 0 || lines.every((l) => PROGRAMS.test(l)) ? lines.flatMap(splitChain) : [];
+  return prompted.length > 0 || lines.every((l) => PROGRAMS.test(l)) ? [...lines.flatMap(splitChain), ...example] : [];
 }
 
 /** `a && b` stops at the first failure, just like two steps do, so each part gets its own result. */
@@ -191,8 +196,7 @@ function readSections(markdown: string): Section[] {
 
   const source = (/^\.\. [\w-]+::/m.test(markdown) ? fromRst(markdown) : markdown)
     // A block written in HTML
-    .replace(/<pre[^<>]*>(?:<code[^<>]*>)?/g, "\n```\n")
-    .replace(/(?:<\/code>)?<\/pre>/g, "\n```\n");
+    .replace(/<pre[^<>]*>([\s\S]*?)<\/pre>/g, (_, body: string) => `\n\`\`\`\n${body.replace(/<\/?[a-z][^<>\n]*>/gi, "").replace(/^[ \t]*or[ \t]*$/gim, "# or")}\n\`\`\`\n`);
   for (const long of source.split(/\r?\n/)) {
     // Nobody types a line this long. It is data, such as a picture.
     const line = long.length > MAX_LINE ? "" : long;
@@ -402,7 +406,11 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   const run: RunCommand[] = [];
   let runs = 0;
   const together = installIndex === runIndex;
-  const toRun = (runSection?.commands ?? []).filter((c, i, all) => usable(c) && stays(c) && (together ? c.kind === "run" : !entersClone(c, i, all) && (c.kind === "run" || isFirstWay(c, i, all))));
+  const firstRun = (installSection?.commands ?? []).findIndex((c) => c.kind === "run");
+  // In a block that installs and runs, `cd ..` after the first run belongs there and not before it.
+  const moves = (c: Command) => together && firstRun >= 0 && installSection!.commands.indexOf(c) > firstRun && (c.kind === "cd" || /^(cp|mv|ln|export)\b/.test(c.text));
+  setup = setup.filter((c) => !moves(c));
+  const toRun = (runSection?.commands ?? []).filter((c, i, all) => usable(c) && stays(c) && (together ? c.kind === "run" || (moves(c) && !entersClone(c, i, all)) : !entersClone(c, i, all) && (c.kind === "run" || isFirstWay(c, i, all))));
   for (const s of later) toRun.push(...s.commands.filter((c) => usable(c) && stays(c) && c.kind !== "clone"));
   for (const command of joinExamples(toRun)) {
     if (runs === MAX_RUN_COMMANDS) break;

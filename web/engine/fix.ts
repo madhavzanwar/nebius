@@ -53,7 +53,7 @@ export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|
 const KNOWN_PACKAGES: Record<string, string> = {
   cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
   ...Object.fromEntries(
-    ("numpy scipy pandas nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
+    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
@@ -105,6 +105,8 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
   if (example !== undefined) {
     const at = guide.indexOf(`\n${example}\n`);
     if (at >= 0) index = guide.slice(0, at + 1).split("\n").length - 1;
+    // The guide may show it as typed at the prompt of Python.
+    else index = lines.findIndex((l) => l.trim() === `>>> ${example.split("\n")[0]}`);
   } else index = findCommand(guide, command)?.index ?? -1;
   if (index < 0) return null;
   while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
