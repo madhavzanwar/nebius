@@ -407,6 +407,13 @@ describe("fixing a guide", () => {
     expect(steps.flatMap((s) => s.commands).filter((c) => / install /.test(c))).toEqual(["pip install tiny-model"]);
   });
 
+  it("still follows the same way to install after it added an environment", () => {
+    const guide = "To install from PyPI::\n\n    pip install --upgrade --user tiny-model\n\nTo install from the repo::\n\n    pip install --user git+https://github.com/acme/Tiny-Model\n";
+    const fixed = fix(guide, "pip install --upgrade --user tiny-model", "error: externally-managed-environment")!;
+    expect(fixed.commands.filter((c) => / install /.test(c))).toEqual(["pip install --upgrade tiny-model"]);
+    expect(fixed.commands).toContain("python3 -m venv .venv");
+  });
+
   it("brings Keras 2 back for code that Keras 3 broke", () => {
     const fixed = fix(block("$ pip install tiny-model\n$ python a.py"), "python a.py", "ValueError: Argument(s) not recognized: {'lr': 0.002}")!;
     expect(fixed.after["README.md"]).toBe(block("$ pip install tiny-model\n$ pip install tf_keras\n$ export TF_USE_LEGACY_KERAS=1\n$ python a.py"));

@@ -56,7 +56,7 @@ const OTHER_SYSTEM = /^\s*(\$\s+)?(sudo\s+)?(brew|pacman|yum|dnf|zypper|apk|choc
 /** `FLAGS="--size 64"` alone sets a variable for the commands after it. */
 const ASSIGNMENT = /^[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S*)$/;
 /** Commands that are clear without a prompt or a marked block */
-const CLEAR = /^\s*(pip3? install|git clone|conda (env )?(create|activate|install)|(sudo )?apt(-get)? install|python3? [\w./-]+\.py)\b/;
+const CLEAR = /^\s*(pip3? install|git clone|conda (env )?(create|activate|install)|(sudo )?apt(-get)? install|source \S*activate|python3? -m (venv|pip|virtualenv)|uv venv|export \w+=|python3? [\w./-]+\.py)\b/;
 /** Programs for Windows. The test machines run Ubuntu. */
 const WINDOWS = /^\S+\.(exe|bat|cmd|ps1)(\s|$)/i;
 const COMPOUND = /^\s*(for|while|if|case)\b|<<-?\s*['"]?\w+/m;
