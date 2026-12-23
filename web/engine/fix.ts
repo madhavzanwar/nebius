@@ -382,7 +382,7 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "old-pip": {
       const added = addInstall(project, problem, steps, (pip) => `${pip} install --upgrade pip`);
-      return added && { description: "Upgraded pip first. A newer pip installs what a package needs for its build by itself.", files: added };
+      return added && { description: "Upgraded pip first. The one in a new environment is too old for these packages.", files: added };
     }
 
     case "removed-part": {
