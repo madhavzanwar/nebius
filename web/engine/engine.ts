@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
 import { type Diagnosis, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
-import { DEPENDENCY_FILE, isStale, pinsOf, type Problem, type Project, proposeFix } from "./fix";
+import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { forMachine, type GuideStep, guidePython, packageName, readGuide, withImport } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
@@ -138,7 +138,10 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       for (const p of problems) findings.add(attempt, p);
       if (attempt === MAX_FIXES) break;
 
-      const next = await fixRound(project, problems, steps, findings, attempt, (now, p) => {
+      const works = MACHINES.find((m) => !problems.some((p) => p.machine === m.id));
+      const versionsOn = (machine: string) => installedVersions(run.events.flatMap((e) => (e.type === "log" && e.attempt === attempt && e.machine === machine ? [e.text] : [])));
+      const compared = problems.map((p) => (works ? { ...p, workedWith: newerThan(versionsOn(p.machine), versionsOn(works.id)) } : p));
+      const next = await fixRound(project, compared, steps, findings, attempt, (now, p) => {
         const machine = MACHINES.find((m) => m.id === p.machine)!;
         return askNemotron(now, p, forMachine(steps, machine), guidePython(steps) ?? machine.python, (guide) => {
           const changed = read(guide);

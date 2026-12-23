@@ -35,6 +35,8 @@ export interface Problem {
   stale?: string[];
   /** Pythons where every step worked */
   worked?: string[];
+  /** For packages that are newer here than on a machine where every step worked: the version there */
+  workedWith?: Record<string, string>;
 }
 
 export interface Fix {
@@ -179,6 +181,31 @@ function loosenPin(files: Files, name: string, version: string, python: string):
   );
 }
 
+const plainName = (name: string) => name.toLowerCase().replaceAll("_", "-");
+
+/** The versions that pip says it installed. A later line about the same package wins. */
+export function installedVersions(log: string[]): Map<string, string> {
+  const versions = new Map<string, string>();
+  for (const line of log)
+    for (const word of line.match(/^Successfully installed (.+)/)?.[1].split(/\s+/) ?? []) {
+      const [, name, version] = word.match(/^(.+)-(\d[\w.+!]*)$/) ?? [];
+      if (name) versions.set(plainName(name), version);
+    }
+  return versions;
+}
+
+/** The packages that are newer here than on a machine where everything worked, with the version from there. */
+export function newerThan(here: Map<string, string>, worked: Map<string, string>): Record<string, string> {
+  const number = (v: string) => v.match(/^\d+(\.\d+)*/)?.[0] ?? "0";
+  return Object.fromEntries([...here].flatMap(([name, version]) => {
+    const other = worked.get(name);
+    return other && compare(number(version), number(other)) > 0 ? [[name, number(other)]] : [];
+  }));
+}
+
+/** With `pip install git+https://…` the lists come from that address, so a change to the files here would not be tested. */
+const fromAddress = (steps: GuideStep[]) => steps.some((s) => s.commands.some((c) => /\bpip3? install\b.*\bgit\+/.test(c)));
+
 /** Limits a package where the project asks for it without a limit of its own. */
 function limitPackage(project: Project, problem: Problem, steps: GuideStep[], name: string, limit: string, pythonBelow?: string): Fix | null {
   const title = name === "numpy" ? "NumPy" : name;
@@ -187,7 +214,7 @@ function limitPackage(project: Project, problem: Problem, steps: GuideStep[], na
     ? `Limited ${title} to versions before ${limit} on Python ${pythonBelow.replace(/\d+$/, (n) => String(Number(n) - 1))} and older. Newer Python versions have no such ${title}.`
     : `Limited ${title} to versions before ${limit}.`;
   const lists = changeFiles(project.files, (text, path) =>
-    isRequirements(path)
+    isRequirements(path) && !fromAddress(steps)
       ? text.replace(new RegExp(`^${escape(name)}[ \\t]*(?=\\r?$)`, "gim"), pythonBelow ? `${rule}; python_version < "${pythonBelow}"\n${name}; python_version >= "${pythonBelow}"` : rule)
       : text,
   );
@@ -308,6 +335,24 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
     case "removed-part": {
       const { name, limit, pythonBelow } = REMOVED_PARTS[subject!];
       return limitPackage(project, problem, steps, name, limit, pythonBelow);
+    }
+
+    case "package-mismatch": {
+      // The best evidence for a version is a machine where the same steps worked with it.
+      const name = KNOWN_PACKAGES[subject!.split(".")[0]] ?? plainName(subject!.split(".")[0]);
+      const version = problem.workedWith?.[name];
+      if (!version) return null;
+      const [major, minor] = version.split(".").map(Number);
+      const limit = `${major}.${(minor ?? 0) + 1}`;
+      const reason = `Everything worked on the machine that got ${name} ${version}.`;
+      const inList = limitPackage(project, problem, steps, name, limit);
+      if (inList && !inList.files[guidePath]) return { ...inList, description: `${inList.description} ${reason}` };
+      // Before the other installs, so that pip does not first bring the newest version.
+      const first = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).find((c) => /\bpip3? install\b/.test(c) && !/ install (--upgrade pip|uv|virtualenv)$/.test(c));
+      const pip = first?.match(/^.*?\bpip3?(?= install\b)/)?.[0];
+      const line = `${pip} install "${name}<${limit}"`;
+      if (!first || guide.includes(line)) return null;
+      return inGuide(changeLines(guide, first, (prefix, old) => [prefix + line, old]), `Installed ${name} before ${limit} first. ${reason}`);
     }
 
     case "numpy-abi":
