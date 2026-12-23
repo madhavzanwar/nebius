@@ -394,7 +394,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   let clone = installSection?.commands.find(isOwnClone);
   let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && stays(c) && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
-  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text))) setup = setup.filter((c) => !c.inline);
+  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text) && !/ (--upgrade|-U) pip$/.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
   const isFirstWay = (c: Command, i: number, all: Command[]) =>

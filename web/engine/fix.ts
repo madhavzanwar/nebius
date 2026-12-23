@@ -139,7 +139,7 @@ function addInstall(project: Project, problem: Problem, steps: GuideStep[], make
   // "Run `pip install tiny`" in a sentence gets the package next to the first one.
   const more = line.match(/ install ([^-].*)$/)?.[1];
   const inSentence = last && more && / install [^-]/.test(last) && guide.includes(`\`${last}\``) ? guide.replace(`\`${last}\``, () => `\`${last} ${more}\``) : null;
-  const result = text ?? inSentence ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]);
+  const result = text ?? inSentence ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]) ?? addBlockBeforeSentence(guide, problem.command, "Run this first:", [line]);
   return result ? { [project.guidePath]: result } : null;
 }
 

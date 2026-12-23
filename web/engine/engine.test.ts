@@ -421,6 +421,11 @@ describe("fixing a guide", () => {
     expect(fixed.commands).toContain("python3 -m venv .venv");
   });
 
+  it("upgrades pip before an install that stands in a sentence", () => {
+    const fixed = fix("# Install\n\n**Using pip**:\n`pip install tiny-model[audio]` (or plain `pip install tiny-model`)\n", "pip install tiny-model[audio]", "    assert len(weights) == expected_node_count")!;
+    expect(fixed.commands.filter((c) => / install /.test(c))).toEqual(["pip install --upgrade pip", "pip install tiny-model[audio]"]);
+  });
+
   it("brings Keras 2 back for code that Keras 3 broke", () => {
     const fixed = fix(block("$ pip install tiny-model\n$ python a.py"), "python a.py", "ValueError: Argument(s) not recognized: {'lr': 0.002}")!;
     expect(fixed.after["README.md"]).toBe(block("$ pip install tiny-model\n$ pip install tf_keras\n$ export TF_USE_LEGACY_KERAS=1\n$ python a.py"));
