@@ -8,7 +8,7 @@ import cases from "./cases.json";
 import { type Answer, type Case, rulesAnswer, type Score, score, situation } from "./score";
 
 it("scores the rules and Nemotron on real failures", async () => {
-  const all = cases as Case[];
+  const all = cases as unknown as Case[];
   const projects = new Map<string, ReturnType<typeof fetchProject>>();
   for (const c of all) if (!projects.has(c.repo)) projects.set(c.repo, fetchProject(c.repo, c.commit));
   const rows: { id: string; rules: Score; nemotron?: Score; answer?: Answer | null }[] = [];

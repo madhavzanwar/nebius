@@ -59,7 +59,10 @@ export class Findings {
 
   applied(attempt: number, problem: Problem, change: string): void {
     const entry = this.find(problem);
-    if (entry) Object.assign(entry, { fixedAfter: attempt, change });
+    if (!entry) return;
+    // An earlier change for the same problem is still in the guide, so the report names both.
+    const before = entry.change && !entry.change.includes(change) ? `${entry.change} ` : "";
+    Object.assign(entry, { fixedAfter: attempt, change: before + change });
   }
 
   /**

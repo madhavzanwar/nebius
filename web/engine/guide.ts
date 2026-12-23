@@ -85,6 +85,13 @@ function classify(text: string): Kind {
   return "run";
 }
 
+/** Installs the tool that makes the environment, so it belongs before the environment and not after it. */
+const ENV_TOOL = /^pip3? install (uv|virtualenv)$/;
+
+/** The Python that the guide asks uv for. Null when it uses the one of the machine. */
+export const guidePython = (steps: GuideStep[]): string | null =>
+  steps.flatMap((s) => s.commands).map((c) => c.match(/\buv venv\b.*\s--python[ =](3\.\d+)/)?.[1]).findLast(Boolean) ?? null;
+
 function shellCommands(block: string): string[] {
   let lines = block.replace(/\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
   const prompted = lines.filter((l) => /^\s*\$\s+\S/.test(l));
@@ -274,7 +281,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   let clone = installSection?.commands.find((c) => c.kind === "clone");
   let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && c.kind !== "clone" && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
-  if (setup.some((c) => c.kind === "install" && !c.inline)) setup = setup.filter((c) => !c.inline);
+  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
   setup = withoutExtras(setup);
@@ -328,7 +335,8 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
         },
   ];
 
-  const env = setup.filter((c) => c.kind === "env").map((c) => c.text);
+  const belongsToEnv = (c: Command) => c.kind === "env" || ENV_TOOL.test(c.text);
+  const env = setup.some((c) => c.kind === "env") ? setup.filter(belongsToEnv).map((c) => c.text) : [];
   if (env.length > 0) steps.push({ name: "Create environment", kind: "setup", commands: env });
   // `sudo pip` and `pip --user` install outside environments, so an extra one would hide or refuse them.
   else if (!setup.some((c) => /\bsudo\b.*\bpip3?\b|\bpip3? install\b.*\s--user\b/.test(c.text)))
@@ -341,7 +349,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
 
   // A command that only moves around or sets a variable belongs to the step after it.
   let pending: string[] = [];
-  for (const command of [...setup.filter((c) => c.kind !== "env"), ...run] as RunCommand[]) {
+  for (const command of [...setup.filter((c) => (env.length > 0 ? !belongsToEnv(c) : true)), ...run] as RunCommand[]) {
     const { onCpu } = command;
     const withoutGpu = onCpu && {
       commands: [...pending, onCpu],
@@ -353,4 +361,18 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
     pending = [];
   }
   return steps.map((step, i) => ({ id: `s${i + 1}`, ...step }));
+}
+
+/**
+ * Some guides only install and never run anything. An install that works does not show that the project
+ * works, so its own package is then imported too. Nothing is added when it is not clear which one that is.
+ */
+export function withImport(steps: GuideStep[] | null, repo: string, tree: string[], pypiName?: string): GuideStep[] | null {
+  if (!steps || steps.some((s) => s.kind === "run") || steps.slice(1).some((s) => s.commands.some((c) => /^cd\s/.test(c)))) return steps;
+  const packages = tree.flatMap((path) => path.match(/^(?:src\/)?([A-Za-z_]\w*)\/__init__\.py$/)?.[1] ?? []).filter((name) => !/^(tests?|docs?|examples?|scripts|tools|benchmarks?)$/i.test(name));
+  const own = [repo.split("/")[1], pypiName ?? ""].map(plainName);
+  const name = packages.find((p) => own.includes(plainName(p))) ?? (packages.length === 1 ? packages[0] : undefined);
+  if (!name) return steps;
+  const note = `The guide only installs and runs nothing. This step is ours: it checks that ${name} can be used after the install.`;
+  return [...steps, { id: `s${steps.length + 1}`, name: `Import ${name}`, kind: "run", commands: [`python3 -c "import ${name}"`], note }];
 }
