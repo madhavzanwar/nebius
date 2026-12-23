@@ -377,6 +377,17 @@ describe("fixing a guide", () => {
     expect(fixed.commands.slice(2)).toEqual(["pip install -r requirements.txt", "python3 - <<'END_OF_EXAMPLE'\nimport tiny\nEND_OF_EXAMPLE"]);
   });
 
+  it("installs a package that the project's own setup file names", () => {
+    const missing = (setup: string) => fix(block("pytest tests"), "pytest tests", "E   ModuleNotFoundError: No module named 'some_helper'", { "setup.py": setup });
+    expect(missing('TESTS = ["pytest", "some_helper>=1"]')!.commands).toContain("pip install some_helper");
+    expect(missing('setup(name="some_helper")')).toBeNull();
+  });
+
+  it("finds the project's folder when git clone has options", () => {
+    for (const options of ["-b dev https://github.com/acme/Tiny-Model --depth 1", "--depth 1 --recursive https://github.com/acme/Tiny-Model.git", "https://github.com/acme/Tiny-Model --branch dev"])
+      expect(read(block(`git clone ${options}\ncd Tiny-Model\ncd src\npython a.py`))[0].commands.slice(0, 2)).toEqual(["git clone https://github.com/acme/Tiny-Model Tiny-Model", "cd Tiny-Model"]);
+  });
+
   it("never installs an unknown name or the project's own folder from PyPI", () => {
     expect(fix(block("python3 a.py"), "a.py", "ModuleNotFoundError: No module named 'some_helper'")).toBeNull();
     expect(fix(block("python3 a.py"), "a.py", "ModuleNotFoundError: No module named 'timm'", {}, ["timm/__init__.py"])).toBeNull();

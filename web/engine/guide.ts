@@ -286,7 +286,9 @@ function cpuForm({ text }: Command, places: Section[]): string | undefined {
   return places.flatMap((s) => s.commands).find((c) => c.kind === "run" && ON_CPU.test(c.text) && target(c.text) === wanted && !hasBlanks(c.text))?.text;
 }
 
-const cloneParts = (command: string) => command.match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?/) ?? [];
+/** Options such as `-b main` and `--depth 1` take the word after them, and may stand behind the address too. */
+const cloneParts = (command: string) =>
+  command.replace(/\s(-b|-j|-o|--(?:branch|depth|jobs|origin))\s+(?!-)\S+/g, "").match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+(?!-)([\w.-]+))?/) ?? [];
 /** The name of the repository that `git clone` copies. */
 const cloneName = (command: string) => cloneParts(command)[1]?.replace(/\/+$/, "").split("/").pop()?.replace(/\.git$/, "") ?? "";
 

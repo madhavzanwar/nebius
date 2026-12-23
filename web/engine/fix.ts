@@ -52,7 +52,7 @@ export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|
 const KNOWN_PACKAGES: Record<string, string> = {
   cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
   ...Object.fromEntries(
-    ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
+    ("numpy scipy pandas nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
@@ -438,7 +438,9 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const module = subject!;
       // A folder of the project itself is not something pip can install.
       if (project.tree.some((p) => p === `${module}.py` || p.startsWith(`${module}/`))) return null;
-      const name = KNOWN_PACKAGES[module];
+      // The project's own setup file may ask for it, for example only for its tests.
+      const named = /^[\w-]+$/.test(module) && ["setup.py", "setup.cfg", "pyproject.toml"].some((f) => new RegExp(`(["'])${escape(module)}(\\[[\\w, -]+\\])?\\s*([=<>~!][^"']*)?\\1\\s*[,\\]]`).test(files[f] ?? ""));
+      const name = KNOWN_PACKAGES[module] ?? (named ? module : undefined);
       const list = listed(files, name ?? module);
       const used = steps.flatMap((s) => s.commands).some((c) => list && c.includes(list));
       if (list && !used) {
