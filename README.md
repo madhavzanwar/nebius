@@ -47,6 +47,7 @@ Some programs catch every error, print it and end as if all was well. A demo doe
 
 1. Fixed rules solve the problems they know with the smallest change. For the rest, Nemotron on Nebius Token Factory reads the log and the guide, explains the cause and may propose a change.
    Its explanation is kept only if it quotes a real line of the log. Its change is tested only if it keeps every step, adds no new web address and installs no unknown package.
+   When the code does not match an installed package, and another machine worked with an older version of it, the guide gets that version as its limit.
    When the log shows that the project does not run on this Python version, and changing the pins cannot help or did not, the last resort is an environment with another Python. The guide then installs it with [uv](https://github.com/astral-sh/uv), which needs no change to the system. The version comes from evidence, in this order: a Python where the same steps worked, a version the project names (`tox.ini`, CI files, package data, README), the closest version that the error allows. uv offers Python 3.8 and newer.
 2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to five fixes.
 3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch.

@@ -3,7 +3,7 @@ import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine } f
 import { afterCut, fixRound, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
-import { isStale, pinsOf, type Project, proposeFix } from "./fix";
+import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { forMachine, guidePython, packageName, readGuide, withImport } from "./guide";
 import { Container, Downloads, isDownloading, MACHINES } from "./machine";
 import { choosePython, fits, namedPythons } from "./python";
@@ -261,12 +261,12 @@ describe("explaining a failure", () => {
 });
 
 /** Fails at the command that contains `failing`, applies the fix, and reads the changed guide again. */
-function fix(guide: string, failing: string, error: string, files: Record<string, string> = {}, tree: string[] = []) {
+function fix(guide: string, failing: string, error: string, files: Record<string, string> = {}, tree: string[] = [], more: Partial<Problem> = {}) {
   const project: Project = { guidePath: "README.md", files: { "README.md": guide, ...files }, tree };
   const steps = read(guide);
   const step = steps.find((s) => s.commands.some((c) => c.includes(failing)))!;
   const log = error.split("\n").map((text) => ({ level: "output" as const, text }));
-  const problem = { diagnosis: diagnose(log, "3.12"), step, command: step.commands.find((c) => c.includes(failing))!, log };
+  const problem = { diagnosis: diagnose(log, "3.12"), step, command: step.commands.find((c) => c.includes(failing))!, log, ...more };
   const result = proposeFix(project, problem, steps);
   if (!result) return null;
   const after = { ...project.files, ...result.files };
@@ -326,6 +326,22 @@ describe("fixing a guide", () => {
     expect(fix(block("python3 a.py"), "a.py", ragged, { "requirements.txt": "scipy\nnumpy\n" })!.after["requirements.txt"]).toBe(
       'scipy\nnumpy<1.24; python_version < "3.12"\nnumpy; python_version >= "3.12"\n',
     );
+  });
+
+  it("limits a package to the version of a machine where everything worked", () => {
+    const here = installedVersions(["Successfully installed torch-2.16.0 Some_Tool-1.0 numpy-2.0", "Successfully installed numpy-1.26.4"]);
+    const there = installedVersions(["Successfully installed torch-2.14.1+cpu some-tool-1.0 numpy-1.26.4 other-3"]);
+    const workedWith = newerThan(here, there);
+    expect(workedWith).toEqual({ torch: "2.14.1" });
+
+    const gone = "AttributeError: module 'torch.jit' has no attribute 'load'";
+    const guide = block("pip install tqdm\npip install git+https://github.com/acme/tiny-model\npython a.py");
+    const files = { "requirements.txt": "torch\n" };
+    expect(fix(guide, "a.py", gone, files)).toBeNull();
+    const fixed = fix(guide, "a.py", gone, files, [], { workedWith })!;
+    expect(fixed.files["requirements.txt"]).toBeUndefined();
+    expect(fixed.commands.slice(2)).toEqual(['pip install "torch<2.15"', "pip install tqdm", "pip install git+https://github.com/acme/tiny-model", "python a.py"]);
+    expect(fix(block("pip install -r requirements.txt\npython a.py"), "a.py", gone, files, [], { workedWith })!.after["requirements.txt"]).toBe("torch<2.15\n");
   });
 
   it("fixes an install that stands in a sentence, in the guide's own markup", () => {
