@@ -2,7 +2,7 @@ import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
   | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "no-set" | "other";
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -243,6 +243,16 @@ const RULES: Rule[] = [
       title: `The guide never installs ${PIP_NAMES[m[1]] ?? m[1]}`,
       cause: `The code imports ${m[1]}, but no step before this one installs it.`,
       fix: `Add pip install ${PIP_NAMES[m[1]] ?? m[1]}, or the project's requirements file, to the guide.`,
+    }),
+  },
+  {
+    pattern: /ImportError: (lib(?:GL|xcb|gthread-2\.0|glib-2\.0|SM|Xext|Xrender|sndfile|gomp)\.so[.\d]*): cannot open shared object file/,
+    kind: "guide",
+    name: "missing-library",
+    explain: (m) => ({
+      title: `A system library is missing (${m[1]})`,
+      cause: "An installed Python package needs a system library that a fresh Ubuntu does not have. The guide does not mention it.",
+      fix: "List the system packages to install.",
     }),
   },
   {

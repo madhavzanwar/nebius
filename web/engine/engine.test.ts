@@ -414,6 +414,16 @@ describe("fixing a guide", () => {
     expect(fix(guide, "a.py", "RuntimeError: Numpy is not available")!.commands).toContain('pip install "numpy<2"');
   });
 
+  it("adds the system libraries that OpenCV needs on a fresh Ubuntu", () => {
+    const guide = `${block("pip install tiny")}\n${block("python a.py")}`;
+    const fixed = fix(guide, "a.py", "ImportError: libxcb.so.1: cannot open shared object file: No such file or directory")!;
+    expect(fixed.commands.slice(-3)).toEqual(["pip install tiny", "sudo apt install -y libgl1 libglib2.0-0", "python a.py"]);
+    expect(fix(guide, "a.py", "ImportError: libgthread-2.0.so.0: cannot open shared object file: No such file or directory")!.commands).toEqual(fixed.commands);
+    expect(fix(fixed.after["README.md"], "a.py", "ImportError: libGL.so.1: cannot open shared object file: No such file or directory")).toBeNull();
+    // A missing NVIDIA library is another problem.
+    expect(fix(guide, "a.py", "ImportError: libcudart.so.11.0: cannot open shared object file: No such file or directory")).toBeNull();
+  });
+
   it("leaves an unknown error alone", () => {
     expect(fix(block("python3 a.py"), "a.py", "RuntimeError: shapes do not match")).toBeNull();
   });

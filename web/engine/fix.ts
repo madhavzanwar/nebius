@@ -106,6 +106,13 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
   return lines.join("\n");
 }
 
+/** OpenCV misses these one after another, so they are installed together. libgl1 brings the X11 ones along. */
+const OPENCV = "libgl1 libglib2.0-0";
+const LIBRARY_PACKAGES: Record<string, string> = {
+  libGL: OPENCV, libxcb: OPENCV, "libgthread-2.0": OPENCV, "libglib-2.0": OPENCV,
+  libSM: "libsm6", libXext: "libxext6", libXrender: "libxrender1", libsndfile: "libsndfile1", libgomp: "libgomp1",
+};
+
 /** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
 function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
   const guide = project.files[project.guidePath];
@@ -413,6 +420,12 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
         changeLines(guide, problem.command, (prefix, line) => [`${prefix}cd ${folder}`, line]),
         `Added cd ${folder}, the folder that holds ${script}.`,
       );
+    }
+
+    case "missing-library": {
+      const packages = LIBRARY_PACKAGES[subject!.split(".so")[0]];
+      const added = packages ? addInstall(project, problem, steps, () => `sudo apt install -y ${packages}`) : null;
+      return added && { description: `Added the missing system packages ${packages}.`, files: added };
     }
 
     case "missing-program":
