@@ -446,7 +446,8 @@ export async function testMachine(
         if (step === steps[0]) {
           const changed = Object.keys(project.files).filter((path) => project.files[path] !== original.files[path]);
           for (const path of changed) {
-            const written = await container.exec(`cat > '${path}'`, 30, () => {}, { input: project.files[path] });
+            // A machine that starts in an empty folder has none of the project's folders.
+            const written = await container.exec(`mkdir -p "$(dirname '${path}')" && cat > '${path}'`, 30, () => {}, { input: project.files[path] });
             if (written !== "passed") throw new Error(`Could not write ${path}`);
           }
           if (changed.length > 0) write("output", `Put in the fixed version of ${changed.join(" and ")}.`);

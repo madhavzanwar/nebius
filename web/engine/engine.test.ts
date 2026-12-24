@@ -36,6 +36,12 @@ describe("reading a guide", () => {
     expect(install("<pre>pip install -r requirements.txt</pre>")).toEqual(["pip install -r requirements.txt"]);
   });
 
+  it("keeps the environment that an earlier section makes", () => {
+    const guide = `### Ubuntu\n${block("python3 -m venv .venv\nsource .venv/bin/activate\npip install uv\nuv venv --seed --python 3.7 .venv-py37\nsource .venv-py37/bin/activate\nsudo apt-get install cmake")}\n## Installation\n${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install -e .")}\n## Test\n${block("pytest")}`;
+    expect(guidePython(read(guide))).toBe("3.7");
+    expect(read(guide).flatMap((s) => s.commands)).toContain("sudo apt-get install cmake");
+  });
+
   it("never takes a command that only looks around as proof that the project works", () => {
     const steps = (body: string) => read(block(`pip install tiny-model\n${body}\npython b.py`)).slice(2).map((s) => s.name);
     const none = steps("");

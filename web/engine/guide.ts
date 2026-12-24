@@ -427,7 +427,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   if (installSection && !installSection.commands.some(forProject) && installSection.commands.every((c) => c.kind !== "install" || isPackage(c) || /^(conda|mamba)\b/.test(c.text) || /^export\b/.test(c.text))) {
     const main = sections.findIndex((s, i) => i > installIndex && (runIndex < 0 || i < runIndex) && s.commands.some((c) => !c.inline && c.kind === "install" && forProject(c)));
     if (main > 0) {
-      const before = sections.slice(installIndex, main).filter((s) => !/gpu|cuda|docker|other|option|windows|mac|conda/i.test(s.heading)).flatMap((s) => s.commands.filter((c) => isPackage(c) && !c.inline && !c.alternative && !/nvidia|cuda|\bcu\d{2}/i.test(c.text)));
+      const before = sections.slice(installIndex, main).filter((s) => !/gpu|cuda|docker|other|option|windows|mac|conda/i.test(s.heading)).flatMap((s) => s.commands.filter((c) => (isPackage(c) || c.kind === "env") && !c.inline && !c.alternative && !/nvidia|cuda|\bcu\d{2}/i.test(c.text)));
       installSection = before.length === 0 ? sections[main] : { ...sections[main], commands: [...before, ...sections[main].commands] };
       installIndex = main;
     }
