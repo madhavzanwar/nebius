@@ -1,4 +1,5 @@
 import type { Step } from "@/lib/run";
+import { inputFiles, isTextInput, isPart } from "./example";
 
 /** One command per entry. A Python example from the guide becomes one `python3 -` command. */
 export interface GuideStep extends Step {
@@ -20,6 +21,10 @@ interface Command {
   kind: Kind;
   /** Mentioned in a sentence, not shown in a code block */
   inline?: boolean;
+  /** Follows an "or": another way to do what the commands before it do */
+  alternative?: boolean;
+  /** An example that uses things it never makes */
+  excerpt?: boolean;
   /** What we did with this command that the guide does not say */
   note?: string;
 }
@@ -37,13 +42,21 @@ const SHELL = /^(sh|bash|shell|console|zsh|shell-session|terminal|text)?$/i;
 const PYTHON = /^(py|python|python3)$/i;
 const PROGRAMS =
   /^(sudo|git|cd|pip3?|python3?|conda|mamba|source|\.|export|mkdir|wget|curl|apt|apt-get|uv|uvx|poetry|make|pytest|tox|bash|sh|torchrun|accelerate|unzip|tar|cp|mv|virtualenv|cmake|rm|chmod|ln|\.\/\S+|[A-Z_]+=\S+)(\s|$)/;
-const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|path\/to|very_long|\b(data|train|test|input|text|queries)\.txt\b|\bmodel\.bin\b|(^|\s)\.\.\.(\s|$)/;
+const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|[Pp]ath[\/_ ]to|PATH_TO|very_long|\b(data|train|test|input|text|queries)\.txt\b|\bmodel\.bin\b|(^|\s)\.\.\.(\s|$)|(^|\n)\s*\.\.\.,/;
 /** A comment such as `# ...` leaves nothing for the reader to fill in. */
 const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXAMPLE'", "").replace(/(^|\s)#.*$/gm, ""));
 /** Getting the data ready comes before the demo and is not one itself. */
-const PREPARES = /\b(prepare|preprocess|download)[\w-]*\.(py|sh)\b/;
+const PREPARES = /\b(prepare|preprocess|download)[\w-]*\.(py|sh)\b|-m (spacy download|nltk\.downloader)\b/;
+/** `download.py 124M` and then `download.py 1558M`: one size of a model is enough. */
+const SIZE = /\s\d+(\.\d+)?[MB]$/i;
 /** An option that keeps a command off the GPU */
 const ON_CPU = /(^|\s)(CUDA_VISIBLE_DEVICES=(-1|""|'')?\s|(--?|\+)?(device|accelerator)[=\s]["']?cpu\b|--(no|disable)[-_](cuda|gpu)\b|--(use[-_])?cpu([-_]only)?(\s|$))/;
+/** Package managers of other systems, which guides list next to apt */
+const OTHER_SYSTEM = /^\s*(\$\s+)?(sudo\s+)?(brew|pacman|yum|dnf|zypper|apk|choco|scoop|winget|port)\s/;
+/** `FLAGS="--size 64"` alone sets a variable for the commands after it. */
+const ASSIGNMENT = /^[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S*)$/;
+/** Commands that are clear without a prompt or a marked block */
+const CLEAR = /^\s*(pip3? install|git clone|conda (env )?(create|activate|install)|(sudo )?apt(-get)? install|source \S*activate|python3? -m (venv|pip|virtualenv)|uv venv|export \w+=|python3? [\w./-]+\.py)\b/;
 /** Programs for Windows. The test machines run Ubuntu. */
 const WINDOWS = /^\S+\.(exe|bat|cmd|ps1)(\s|$)/i;
 const COMPOUND = /^\s*(for|while|if|case)\b|<<-?\s*['"]?\w+/m;
@@ -54,6 +67,8 @@ const madeNames = (code: string): string[] =>
     defined ? [defined] : (imported ?? assigned).split(",").map((n) => n.trim().split(/\s+as\s+/).pop()!.split(".")[0]).filter(Boolean),
   );
 const EXAMPLE = /^python3 - <<'END_OF_EXAMPLE'\n([\s\S]*)\nEND_OF_EXAMPLE$/;
+/** What someone typed at the `>>>` prompt of Python, without the answers */
+const fromSession = (text: string) => text.split(/\r?\n/).flatMap((l) => l.match(/^\s*(?:>>>|\.\.\.)(?: (.*))?$/)?.slice(1).map((c) => c ?? "") ?? []).join("\n");
 const exampleCommand = (code: string) => `python3 - <<'END_OF_EXAMPLE'\n${code}\nEND_OF_EXAMPLE`;
 /** Stands between examples that only work together */
 export const NEXT_EXAMPLE = "\n# The guide's next example:\n";
@@ -67,9 +82,11 @@ function joinExamples(commands: Command[]): Command[] {
     const own = madeNames(code);
     const used = new Set(code.replace(/#.*$|(["']).*?\1/gm, "").match(/\b[A-Za-z_]\w*/g));
     if (!madeNames(session).some((name) => used.has(name) && !own.includes(name))) {
+      if (isPart(code)) return { ...c, excerpt: true };
       session = code;
       return c;
     }
+    if (isPart(session + NEXT_EXAMPLE + code)) return { ...c, excerpt: true };
     session += NEXT_EXAMPLE + code;
     return { ...c, text: exampleCommand(session), note: "This example continues the one before it, so both ran together." };
   });
@@ -78,6 +95,7 @@ function joinExamples(commands: Command[]): Command[] {
 function classify(text: string): Kind {
   const t = text.replace(/^sudo\s+(-\S+\s+)*/, "").replace(/^([A-Z_]+=\S*\s+)+/, "");
   if (/^git clone\b/.test(t)) return "clone";
+  if (ASSIGNMENT.test(text)) return "install";
   if (/^cd\b/.test(t)) return "cd";
   if (/^(source|\.)\s|(^|\s)(-m venv|virtualenv|(conda|mamba) (env )?(create|activate)|uv venv)\b/.test(t)) return "env";
   if (/\bpip3? install\b|^(apt|apt-get|conda|mamba|poetry|uv) |\bsetup\.py (install|develop)\b|^(make|cmake|mkdir|wget|curl|unzip|tar|cp|mv|rm|chmod|ln|export)\b/.test(t))
@@ -86,23 +104,31 @@ function classify(text: string): Kind {
 }
 
 /** Installs the tool that makes the environment, so it belongs before the environment and not after it. */
-const ENV_TOOL = /^pip3? install (uv|virtualenv)$/;
+export const ENV_TOOL = /^pip3? install ("uv<[\d.]+"|uv|virtualenv)$/;
 
 /** The Python that the guide asks uv for. Null when it uses the one of the machine. */
 export const guidePython = (steps: GuideStep[]): string | null =>
   steps.flatMap((s) => s.commands).map((c) => c.match(/\buv venv\b.*\s--python[ =](3\.\d+)/)?.[1]).findLast(Boolean) ?? null;
 
-function shellCommands(block: string): string[] {
+function shellCommands(text: string): string[] {
+  const block = text.split("\n").filter((l) => !OTHER_SYSTEM.test(l)).join("\n");
   let lines = block.replace(/(?<!\s)\s*\\\r?\n\s*/g, " ").split(/\r?\n/);
   const prompted = lines.filter((l) => /^\s*\$\s+\S/.test(l));
-  if (prompted.length > 0) lines = prompted.map((l) => l.replace(/^\s*\$\s+/, ""));
+  // `$ python` with `>>>` below it is an example, and nothing to run without it.
+  const typed = fromSession(block);
+  const example = prompted.some((l) => /^\s*\$\s+python3?\s*$/.test(l)) && typed && !hasBlanks(typed) && !isPart(typed) ? [exampleCommand(typed)] : [];
+  if (prompted.length > 0) lines = prompted.map((l) => l.replace(/^\s*\$\s+/, "")).filter((l) => !/^python3?\s*$/.test(l));
+  // "# or use a container:" starts another way to install.
+  const or = lines.findIndex((l) => /^\s*#\s*(or|alternatively)\b/i.test(l));
+  const firstWay = or > 0 ? lines.slice(0, or).filter((l) => l.trim() && !/^\s*#/.test(l)) : [];
+  if (firstWay.length > 0 && firstWay.every((l) => PROGRAMS.test(l.trim()) && classify(l.trim()) !== "run")) lines = firstWay;
   lines = lines.map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*#/.test(l));
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return example;
   if (prompted.length === 0 && !PROGRAMS.test(lines[0].trim()) && !/^(for|while|if) .*(do|then)$/.test(lines[0].trim())) return [];
   if (COMPOUND.test(lines.join("\n"))) return [lines.join("\n")];
   lines = lines.map((l) => l.trim().replace(/\s+#\s.*$/, ""));
   // Without prompts, a line that is not a command means the block also shows output.
-  return prompted.length > 0 || lines.every((l) => PROGRAMS.test(l)) ? lines.flatMap(splitChain) : [];
+  return prompted.length > 0 || lines.every((l) => PROGRAMS.test(l)) ? [...lines.flatMap(splitChain), ...example] : [];
 }
 
 /** `a && b` stops at the first failure, just like two steps do, so each part gets its own result. */
@@ -142,33 +168,47 @@ function fromRst(text: string): string {
   return out.join("\n");
 }
 
+/** Some guides mark every block as Python, also commands and lists of packages. */
+const contentOf = (body: string): string[] => body.split(/\r?\n/).filter((l) => l.trim() && !/^\s*#/.test(l));
+const isShell = (body: string) => contentOf(body).length > 0 && contentOf(body).every((l) => /^\s*(\$ )?(sudo|pip3?|python3?|git|cd|conda|apt|apt-get)\s+[^\s=(]/.test(l));
+const isRequirements = (body: string) =>
+  contentOf(body).every((l) => /^\s*[A-Za-z][\w.-]*(\[[\w,-]+\])?\s*([=<>~!]=?\s*\d[\w.*]*(\s*,\s*[=<>~!]=?\s*\d[\w.*]*)*)?\s*$/.test(l)) && /[=<>~]=\s*\d/.test(body);
+
 /** Longer lines are not read, because the patterns need too much time for them. */
 export const MAX_LINE = 4000;
 
 function readSections(markdown: string): Section[] {
   const sections: Section[] = [{ heading: "", commands: [] }];
   const current = () => sections[sections.length - 1];
-  const add = (texts: string[]) => current().commands.push(...texts.map((text) => ({ text, kind: classify(text) })));
+  /** The text just before a block starts with "or" */
+  let alternative = false;
+  let newParagraph = true;
+  const add = (texts: string[]) => current().commands.push(...texts.map((text) => ({ text, kind: classify(text), ...(alternative && { alternative }) })));
 
   let fence: { marker: string; language: string; lines: string[] } | null = null;
   let indented: string[] = [];
   const endIndented = () => {
     // Indented text is often a list, so only trust it when it shows a prompt.
-    if (indented.some((l) => /^\s*\$\s/.test(l))) add(shellCommands(indented.join("\n")));
+    const typed = indented.filter((l) => l.trim() && !/^\s*#/.test(l));
+    if (typed.some((l) => /^\s*\$\s/.test(l)) || (typed.length > 0 && typed.every((l) => CLEAR.test(l) || /^\s*cd \S+$/.test(l)))) add(shellCommands(indented.join("\n")));
     indented = [];
   };
 
-  const source = /^\.\. [\w-]+::/m.test(markdown) ? fromRst(markdown) : markdown;
+  const source = (/^\.\. [\w-]+::/m.test(markdown) ? fromRst(markdown) : markdown)
+    // A block written in HTML
+    .replace(/<pre[^<>]*>([\s\S]*?)<\/pre>/g, (_, body: string) => `\n\`\`\`\n${body.replace(/<\/?[a-z][^<>\n]*>/gi, "").replace(/^[ \t]*or[ \t]*$/gim, "# or")}\n\`\`\`\n`);
   for (const long of source.split(/\r?\n/)) {
     // Nobody types a line this long. It is data, such as a picture.
     const line = long.length > MAX_LINE ? "" : long;
     if (fence) {
       if (line.trim().startsWith(fence.marker)) {
         const body = fence.lines.join("\n");
-        if (SHELL.test(fence.language)) add(shellCommands(body));
-        else if (PYTHON.test(fence.language) && !hasBlanks(body) && !/^>>>/m.test(body))
+        if (SHELL.test(fence.language) || (PYTHON.test(fence.language) && isShell(body))) add(shellCommands(body));
+        else if (PYTHON.test(fence.language) && !hasBlanks(body) && !/^>>>/m.test(body) && !isRequirements(body))
           current().commands.push({ text: exampleCommand(body), kind: "run" });
         fence = null;
+        alternative = false;
+        newParagraph = true;
       } else fence.lines.push(line);
       continue;
     }
@@ -191,12 +231,29 @@ function readSections(markdown: string): Section[] {
     }
     endIndented();
     const heading = line.match(/^#{1,6}\s+(.+)/);
-    if (heading) sections.push({ heading: heading[1], commands: [] });
+    if (heading) {
+      sections.push({ heading: heading[1], commands: [] });
+      alternative = false;
+      newParagraph = true;
+      continue;
+    }
+    if (!line.trim()) newParagraph = true;
+    else if (newParagraph) {
+      alternative = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_]*(or|alternatively|otherwise|to (update|upgrade))\b/i.test(line);
+      newParagraph = false;
+    }
     // "First `pip install pytest`, then:" is part of the guide too.
-    else for (const [, text] of line.matchAll(/`+((?:sudo )?pip3? install [^`]+)`/g))
+    for (const [, text] of line.matchAll(/`+((?:sudo )?pip3? install [^`]+)`/g))
       current().commands.push({ text: text.trim(), kind: "install", inline: true });
+    for (const [, text] of line.matchAll(/`(python3? (?:-m [\w.]+|[\w./-]+\.py)(?: [^`]*)?)`/g))
+      current().commands.push({ text: text.trim(), kind: "run", inline: true });
   }
   endIndented();
+  // Nobody can tell where `cd PATH_TO_PROJECT` leads, so what follows it cannot be run.
+  for (const s of sections) {
+    const lost = s.commands.findIndex((c) => c.kind === "cd" && hasBlanks(c.text));
+    if (lost >= 0) s.commands = s.commands.slice(0, lost);
+  }
   return sections;
 }
 
@@ -208,6 +265,7 @@ function nameOf({ text, kind }: Command): string {
     if (/^(wget|curl)\b/.test(text)) return "Download files";
     if (/^(unzip|tar)\b/.test(text)) return "Unpack files";
     if (/^(cmake|make)\b/.test(text)) return "Build the project";
+    if (/\bgit\+/.test(text)) return `Install ${text.match(/git\+[^\s'"@#]*\/([\w.-]+)/)?.[1].replace(/\.git$/, "") ?? "a project"} from its source`;
     const packages = (text.match(/\binstall\s+(.*)/)?.[1] ?? "")
       .split(/\s+/)
       .filter((w) => /^['"]?[a-z]/i.test(w))
@@ -219,7 +277,7 @@ function nameOf({ text, kind }: Command): string {
   if (/\bpytest\b|\bunittest\b/.test(text)) return "Run the tests";
   if (kind === "clone") return `Clone ${cloneName(text)}`;
   const script = text.match(/([\w-]+\.(py|sh))\b/)?.[1];
-  return `Run ${script ?? text.split(/\s+/).slice(0, 2).join(" ")}`;
+  return `Run ${script ?? text.split(/\s+/).slice(0, / -m /.test(text) ? 3 : 2).join(" ")}`;
 }
 
 /** What a command runs, without its options: `python train.py config.py --lr=1` gives `python train.py config.py`. */
@@ -232,7 +290,9 @@ function cpuForm({ text }: Command, places: Section[]): string | undefined {
   return places.flatMap((s) => s.commands).find((c) => c.kind === "run" && ON_CPU.test(c.text) && target(c.text) === wanted && !hasBlanks(c.text))?.text;
 }
 
-const cloneParts = (command: string) => command.match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?/) ?? [];
+/** Options such as `-b main` and `--depth 1` take the word after them, and may stand behind the address too. */
+const cloneParts = (command: string) =>
+  command.replace(/\s(-b|-j|-o|--(?:branch|depth|jobs|origin))\s+(?!-)\S+/g, "").match(/^git clone\s+(?:-\S+\s+)*(\S+)(?:\s+(?!-)([\w.-]+))?/) ?? [];
 /** The name of the repository that `git clone` copies. */
 const cloneName = (command: string) => cloneParts(command)[1]?.replace(/\/+$/, "").split("/").pop()?.replace(/\.git$/, "") ?? "";
 
@@ -242,6 +302,7 @@ function cloneFolder(command: string | undefined, repo: string): string {
   return /^\w[\w.-]*$/.test(name) ? name : repo.split("/")[1];
 }
 
+const cdName = (c: Command) => c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "");
 const plainName = (name: string) => name.toLowerCase().replace(/[-_.]/g, "");
 /** The packages, such as `tiny` or `tiny[plot]`, that a pip command installs by name. */
 const pipPackages = (command: string) =>
@@ -280,63 +341,107 @@ function withoutExtras(setup: Command[]): Command[] {
 export function readGuide(markdown: string, repo: string, commit: string, pypiName?: string): GuideStep[] | null {
   const sections = readSections(markdown);
   const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || WINDOWS.test(c.text));
+  // A command in the middle of a sentence only counts when the guide has no block that runs something.
+  const inBlocks = sections.some((s) => joinExamples(s.commands).some((c) => c.kind === "run" && !c.inline && !c.excerpt && usable(c)));
+  if (inBlocks) for (const s of sections) s.commands = s.commands.filter((c) => c.kind !== "run" || !c.inline);
 
-  const runIndex = sections.findIndex((s) => s.commands.some((c) => c.kind === "run" && usable(c)));
-  const runSection = sections[runIndex];
+  const runsIn = (s: Section) => joinExamples(s.commands).filter((c) => c.kind === "run" && !c.excerpt && usable(c));
+  const runIndex = sections.findIndex((s) => runsIn(s).length > 0);
+  const runSection: Section | undefined = sections[runIndex];
+  // "0) Download the data", "1) Prepare it" and "2) Train" are often sections of their own.
+  const later: Section[] = [];
+  for (let i = runIndex + 1; runSection && i < sections.length && [runSection, ...later].every((s) => runsIn(s).every((c) => PREPARES.test(c.text))); i++)
+    if (runsIn(sections[i]).length > 0) later.push(sections[i]);
   // An install mentioned in passing after the first example comes too late for someone reading in order.
-  const installSection = sections.find((s, i) =>
-    s.commands.some((c) => c.kind === "clone" || (c.kind === "install" && (!c.inline || runIndex < 0 || i <= runIndex))),
-  );
+  const installs = (s: Section, i: number) => s.commands.some((c) => c.kind === "install" && (!c.inline || runIndex < 0 || i <= runIndex));
+  const ownNames = [repo.split("/")[1], pypiName ?? ""].map(plainName).filter(Boolean);
+  // Once the project is installed, its published package or its copy from GitHub is another way to get it.
+  const installsOwn = (c: Command) => pipPackages(c.text).some((p) => ownNames.includes(plainName(p.replace(/[=<>~![].*/, ""))));
+  const fromGitHub = (c: Command) => ownNames.includes(plainName(c.text.match(/\bpip3? install\b.*?git\+[^\s'"@#]*\/([\w.-]+)/)?.[1].replace(/\.git$/, "") ?? ""));
+  const isInstall = (s: Section, i: number) => s.commands.some((c) => c.kind === "clone") || installs(s, i);
+  let installIndex = sections.findIndex(isInstall);
+  let installSection: Section | undefined = sections[installIndex];
+  // The first install may be only a note about a driver. The section that installs the project itself is the one to follow.
+  const forProject = (c: Command) => c.kind === "clone" || installsOwn(c) || fromGitHub(c) || fromSource(c.text) || /\s-r\s/.test(c.text);
+  const isPackage = (c: Command) => /\b(pip3?|apt(-get)?) (install|update)\b/.test(c.text);
+  if (installSection && !installSection.commands.some(forProject) && installSection.commands.every((c) => c.kind !== "install" || isPackage(c) || /^export\b/.test(c.text))) {
+    const main = sections.findIndex((s, i) => i > installIndex && (runIndex < 0 || i < runIndex) && s.commands.some((c) => !c.inline && c.kind === "install" && forProject(c)));
+    if (main > 0) {
+      const before = sections.slice(installIndex, main).filter((s) => !/gpu|cuda|docker|other|option|windows|mac|conda/i.test(s.heading)).flatMap((s) => s.commands.filter((c) => isPackage(c) && !c.inline && !c.alternative && !/nvidia|cuda|\bcu\d{2}/i.test(c.text)));
+      installSection = before.length === 0 ? sections[main] : { ...sections[main], commands: [...before, ...sections[main].commands] };
+      installIndex = main;
+    }
+  }
+  // "1. Clone" and "2. Install" can be sections of their own too.
+  if (installSection && installIndex !== runIndex && !installs(installSection, installIndex)) {
+    const next = sections.findIndex((s, i) => i > installIndex && installs(s, i));
+    if (next > 0 && next < runIndex) installSection = { ...installSection, commands: [...installSection.commands, ...sections[next].commands] };
+  }
   // A guide may install something first and clone the project only next to its first command.
   const clones = [installSection, runSection].flatMap((s) => s?.commands ?? []).filter((c) => c.kind === "clone");
   const projectName = plainName(repo.split("/")[1]);
   const ownClone = clones.find((c) => plainName(cloneName(c.text)) === projectName) ?? clones[0];
   const folder = cloneFolder(ownClone?.text, repo);
   const isOwnClone = (c: Command) => c.kind === "clone" && [plainName(cloneName(ownClone.text)), projectName].includes(plainName(cloneName(c.text)));
+  /** Some projects hold a folder with their own name in other letters, such as OpenKE/openke. */
+  const entered = clones.length > 0 && [installSection, runSection].flatMap((s) => s?.commands ?? []).some((c) => c.kind === "cd" && cdName(c) === folder);
+  const isFolder = (c: Command) => c.kind === "cd" && (cdName(c) === folder || (!entered && cdName(c).toLowerCase() === folder.toLowerCase()));
   /** The project is cloned in the first step already, so the `cd` that belongs to a clone further down would look for a folder inside it. */
   const entersClone = (c: Command, i: number, all: Command[]) =>
-    c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase() && all.slice(0, i).some(isOwnClone);
+    isFolder(c) && all.slice(0, i).some(isOwnClone);
   const stays = (c: Command) => !isOwnClone(c) && !(c.kind === "clone" && hasBlanks(c.text));
 
   let clone = installSection?.commands.find(isOwnClone);
   let setup = (installSection?.commands ?? []).filter((c) => c.kind !== "run" && stays(c) && usable(c));
   // "or `pip install x`" next to a full block is another way, not one more step.
-  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text))) setup = setup.filter((c) => !c.inline);
+  if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text) && !/ (--upgrade|-U) pip$/.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
 
-  setup = withoutExtras(setup);
+  const isFirstWay = (c: Command, i: number, all: Command[]) =>
+    all.findIndex((o) => o.text === c.text) === i &&
+    !(c.alternative && all.slice(0, i).some((o) => !o.alternative && ["install", "clone"].includes(o.kind) && !/^(conda|mamba)\b/.test(o.text)));
+  setup = withoutExtras(setup.filter(isFirstWay));
+  setup = setup.filter((c, i, all) => !((fromGitHub(c) || installsOwn(c)) && all.slice(0, i).some((o) => fromSource(o.text) || installsOwn(o) || fromGitHub(o))));
 
   const run: RunCommand[] = [];
   let runs = 0;
-  for (const command of joinExamples((runSection?.commands ?? []).filter((c, i, all) => usable(c) && stays(c) && !(runSection !== installSection && entersClone(c, i, all))))) {
+  const together = installIndex === runIndex;
+  const firstRun = (installSection?.commands ?? []).findIndex((c) => c.kind === "run");
+  // In a block that installs and runs, `cd ..` after the first run belongs there and not before it.
+  const moves = (c: Command) => together && firstRun >= 0 && installSection!.commands.indexOf(c) > firstRun && (c.kind === "cd" || /^(cp|mv|ln|export)\b/.test(c.text));
+  setup = setup.filter((c) => !moves(c));
+  const toRun = (runSection?.commands ?? []).filter((c, i, all) => usable(c) && stays(c) && (together ? c.kind === "run" || (moves(c) && !entersClone(c, i, all)) : !entersClone(c, i, all) && (c.kind === "run" || isFirstWay(c, i, all))));
+  for (const s of later) toRun.push(...s.commands.filter((c) => usable(c) && stays(c) && c.kind !== "clone"));
+  for (const command of joinExamples(toRun)) {
     if (runs === MAX_RUN_COMMANDS) break;
-    if (runSection === installSection && command.kind !== "run") continue;
+    if (command.excerpt) continue;
+    if (SIZE.test(command.text) && PREPARES.test(command.text) && run.some((c) => c.text.replace(SIZE, "") === command.text.replace(SIZE, ""))) continue;
     // Already there, as the CPU form of an earlier command.
     if (run.some((c) => c.onCpu === command.text)) continue;
-    run.push(command.kind === "run" ? { ...command, onCpu: cpuForm(command, [runSection, ...sections]) } : command);
+    run.push(command.kind === "run" ? { ...command, onCpu: cpuForm(command, [runSection!, ...sections]) } : command);
     if (command.kind === "run" && !PREPARES.test(command.text)) runs++;
   }
   if (setup.length === 0 && run.length === 0) return null;
 
   // Someone who installs the published package never has the source. Its folder would even hide the package.
-  const ownNames = [repo.split("/")[1], pypiName ?? ""].map(plainName);
-  const own = (installSection?.commands ?? []).find((c) => setup.some((s) => s.text === c.text) && pipPackages(c.text).some((p) => ownNames.includes(plainName(p.replace(/[=<>~![].*/, "")))));
+  const own = (installSection?.commands ?? []).find((c) => setup.some((s) => s.text === c.text) && installsOwn(c));
   const order = (c: Command) => installSection!.commands.indexOf(c);
+  /** After the package, some guides show how to install from the source, which has its own list of requirements. */
+  const source = own ? installSection!.commands.findIndex((c, i) => i > order(own) && (isOwnClone(c) || (/^(wget|curl)\b/.test(c.text) && ownNames.some((n) => c.text.split("/").map(plainName).includes(n))))) : -1;
+  const ofSource = (c: Command) => source >= 0 && order(c) > source && /\s-r\s/.test(c.text);
   const published =
     own !== undefined &&
     (!clone || order(own) < order(clone)) &&
-    run.every((c) => EXAMPLE.test(c.text)) &&
-    !setup.some((c) => /\s-r\s/.test(c.text) || (fromSource(c.text) && order(c) < order(own)));
+    run.every((c) => EXAMPLE.test(c.text) || (c.kind === "install" && /^pip3? install [^-]/.test(c.text) && !fromSource(c.text))) &&
+    !setup.some((c) => (/\s-r\s/.test(c.text) && !ofSource(c)) || (fromSource(c.text) && order(c) < order(own)));
   if (published) {
     // What follows about the source is the other way to install.
     clone = undefined;
-    setup = setup.filter((c) => !fromSource(c.text) && !/^(cd|wget|curl|unzip|tar|rm|make|cmake)\b/.test(c.text));
+    setup = setup.filter((c) => !fromSource(c.text) && !ofSource(c) && !/^(cd|wget|curl|unzip|tar|rm|make|cmake)\b/.test(c.text));
   }
 
   // Only the `cd` into the project itself belongs to cloning it.
-  const entersFolder = setup.findIndex(
-    (c) => c.kind === "cd" && c.text.replace(/^cd\s+(\.\/)?|\/+$/g, "").toLowerCase() === folder.toLowerCase(),
-  );
+  const entersFolder = setup.findIndex(isFolder);
   const cd = entersFolder >= 0 ? setup.splice(entersFolder, 1)[0].text : `cd ${folder}`;
   const steps: Omit<GuideStep, "id">[] = [
     published
@@ -354,6 +459,11 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   ];
 
   const belongsToEnv = (c: Command) => c.kind === "env" || ENV_TOOL.test(c.text);
+  // The guide may make its environment in the section that also runs the project.
+  if (!setup.some((c) => c.kind === "env") && run.some((c) => c.kind === "env")) {
+    setup.push(...run.filter(belongsToEnv));
+    run.splice(0, run.length, ...run.filter((c) => !belongsToEnv(c)));
+  }
   const env = setup.some((c) => c.kind === "env") ? setup.filter(belongsToEnv).map((c) => c.text) : [];
   if (env.length > 0) steps.push({ name: "Create environment", kind: "setup", commands: env });
   // `sudo pip` and `pip --user` install outside environments, so an extra one would hide or refuse them.
@@ -374,11 +484,33 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
       note: `This machine has no GPU, so this is the command that the guide gives for a CPU. With a GPU it is: ${command.text}`,
     };
     pending.push(command.text);
-    if (command.kind === "cd" || /^(export|mkdir)\b/.test(command.text)) continue;
+    if (command.kind === "cd" || /^(export|mkdir)\b/.test(command.text) || ASSIGNMENT.test(command.text)) continue;
     steps.push({ name: nameOf(command), kind: command.kind === "run" ? "run" : "setup", commands: pending, ...(command.note && { note: command.note }), ...(withoutGpu && { withoutGpu }) });
     pending = [];
   }
   return steps.map((step, i) => ({ id: `s${i + 1}`, ...step }));
+}
+
+/**
+ * An example that opens `cat.jpg` means a picture of the project when it has one. The reader has to fetch it.
+ * Any other file has to be the reader's own, so nobody can run that example as it is.
+ */
+export function withFiles(steps: GuideStep[] | null, repo: string, commit: string, tree: string[]): GuideStep[] | null {
+  if (!steps) return null;
+  const cloned = steps[0].commands[0].startsWith("git clone");
+  // A file that another command of the guide names may come from there.
+  const elsewhere = steps.flatMap((s) => s.commands).filter((c) => !EXAMPLE.test(c)).join("\n");
+  const kept = steps.flatMap((step) => {
+    const code = step.commands.at(-1)!.match(EXAMPLE)?.[1];
+    const files = code ? inputFiles(code).filter((f) => !elsewhere.includes(f.split("/").pop()!) && !(cloned && tree.includes(f.replace(/^\.\//, ""))) && (!isTextInput(f) || tree.some((t) => t.split("/").pop() === f.split("/").pop()))) : [];
+    if (files.length === 0) return [step];
+    const found = files.map((f) => tree.filter((t) => t.split("/").pop() === f.split("/").pop()).sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length)[0]);
+    if (found.some((f) => !f || !/^[\w./-]+$/.test(f))) return [];
+    const get = files.map((f, i) => `${f.includes("/") ? `mkdir -p ${f.slice(0, f.lastIndexOf("/"))} && ` : ""}${cloned ? `cp ${found[i]} ${f}` : `curl -sSfL -o ${f} https://raw.githubusercontent.com/${repo}/${commit}/${found[i]}`}`);
+    const note = `The guide does not say where to get ${files.join(" and ")}. We took ${found.join(" and ")} from the project.`;
+    return [{ ...step, commands: [...get, ...step.commands], note: step.note ? `${step.note} ${note}` : note }];
+  });
+  return kept.map((step, i) => ({ ...step, id: `s${i + 1}` }));
 }
 
 /**
@@ -391,6 +523,6 @@ export function withImport(steps: GuideStep[] | null, repo: string, tree: string
   const own = [repo.split("/")[1], pypiName ?? ""].map(plainName);
   const name = packages.find((p) => own.includes(plainName(p))) ?? (packages.length === 1 ? packages[0] : undefined);
   if (!name) return steps;
-  const note = `The guide only installs and runs nothing. This step is ours: it checks that ${name} can be used after the install.`;
+  const note = `The guide has no example that can be run as it is. This step is ours: it checks that ${name} can be used after the install.`;
   return [...steps, { id: `s${steps.length + 1}`, name: `Import ${name}`, kind: "run", commands: [`python3 -c "import ${name}"`], note }];
 }

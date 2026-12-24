@@ -1,8 +1,8 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
-  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "no-set" | "other";
+  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
   rule: RuleName;
@@ -110,6 +110,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /assert len\(weights\) == expected_node_count/,
+    kind: "guide",
+    name: "old-pip",
+    explain: (_, python) => ({
+      title: "The pip of a new environment stops with a fault of its own",
+      cause: `The pip that comes with Python ${python} cannot put these packages in order. Newer versions of pip can.`,
+      fix: "Upgrade pip before the first install.",
+    }),
+  },
+  {
     pattern: /ContextualVersionConflict: \(([\w.-]+) /,
     kind: "guide",
     name: "old-pip",
@@ -169,6 +179,47 @@ const RULES: Rule[] = [
       title: "The guide needs setuptools but never installs it",
       cause: `New environments on Python ${python} come without a usable ${m[1]}.`,
       fix: "Install with pip install . in place of setup.py, or install setuptools first.",
+    }),
+  },
+  {
+    pattern: /module 'tensorflow\.compat\.v2' has no attribute '__internal__'/,
+    kind: "guide",
+    name: "keras-too-new",
+    explain: () => ({
+      title: "keras is newer than TensorFlow",
+      cause: "keras is a package of its own. Without a limit, pip installs one that the older TensorFlow here cannot work with.",
+      fix: "Limit keras to a version older than 2.4.",
+    }),
+  },
+  {
+    pattern: /Argument\(s\) not recognized: \{'(lr|decay)'|(Keras 3) only supports V3 `\.keras` files/,
+    kind: "guide",
+    name: "keras-3",
+    explain: (m) => ({
+      title: "The project was written for Keras 2",
+      cause: `TensorFlow 2.16 and newer bring Keras 3, which ${m[1] ? `no longer accepts ${m[1]}` : "no longer reads the older model files"}.`,
+      fix: "Install tf_keras, which is Keras 2, and set TF_USE_LEGACY_KERAS=1.",
+    }),
+  },
+  {
+    pattern: /cannot import name '(multi_gpu_model)' from '(?:tensorflow\.)?keras\.utils/,
+    kind: "guide",
+    name: "tensorflow-2.3",
+    explain: (m, python) => ({
+      title: "The project needs TensorFlow 2.3 or older",
+      cause: `The code uses ${m[1]}, which TensorFlow 2.4 removed. Older versions exist only for Python 3.8 and older, and this machine has Python ${python}.`,
+      fix: "Create the environment with Python 3.8, and install TensorFlow 2.3 there.",
+    }),
+  },
+  {
+    // Parts of TensorFlow 1 that version 2 no longer has, or a version 1 that this Python cannot install
+    pattern: /module 'tensorflow' has no attribute '(app|placeholder|Session|InteractiveSession|contrib|flags|get_variable|variable_scope|ConfigProto|GPUOptions|global_variables_initializer|set_random_seed|reset_default_graph|get_default_graph|log|layers|logging|gfile|truncated_normal|random_normal|trainable_variables|summary\.FileWriter)'|No module named 'tensorflow\.(contrib|examples)\b|No matching distribution found for (tensorflow(?:-gpu)?(?:==1\.[\d.]+|<=?(?:1\.[\d.]+|2(?:\.0)*)(?![\d.])))/,
+    kind: "guide",
+    name: "tensorflow-1",
+    explain: (m, python) => ({
+      title: "The project needs TensorFlow 1",
+      cause: `${m[3] ? `The guide asks for ${m[3]}` : `The code uses tf.${m[1] ?? m[2]}, which TensorFlow 2 no longer has`}. TensorFlow 1 exists only for Python 3.7 and older, and this machine has Python ${python}.`,
+      fix: "Create the environment with Python 3.7, and install TensorFlow 1 there.",
     }),
   },
   {
@@ -236,6 +287,25 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /SyntaxError: Missing parentheses in call to '(?:print|exec)'/,
+    kind: "guide",
+    explain: () => ({
+      title: "The code is written for Python 2",
+      cause: "It uses commands in a form that Python 3 does not accept. Python 2 ended in 2020, and new systems do not have it.",
+      fix: "Update the code to Python 3, for example with the tool 2to3. A change to the guide cannot solve this.",
+    }),
+  },
+  {
+    pattern: /TypeError: Descriptors cannot (?:not )?be created directly/,
+    kind: "guide",
+    name: "protobuf",
+    explain: () => ({
+      title: "An installed package does not work with the current protobuf",
+      cause: "The package was made for protobuf 3, and pip installed a newer one next to it. The guide does not limit the version.",
+      fix: "Install a protobuf version before 3.21.",
+    }),
+  },
+  {
     pattern: /ModuleNotFoundError: No module named '(\w+)\.([\w.]+)'/,
     kind: "unknown",
     explain: (m) => ({
@@ -279,7 +349,7 @@ const RULES: Rule[] = [
     kind: "guide",
     name: "missing-file",
     explain: (m) => ({
-      title: `${(m[1] ?? m[2] ?? m[3]).split("/").pop()} does not exist`,
+      title: `${(m[1] ?? m[2] ?? m[3]).split("/").filter(Boolean).pop()} does not exist`,
       cause: "The command uses a file or folder that is not there at this point in the guide.",
       fix: "Correct the path, or add the step that creates the file.",
     }),
@@ -451,6 +521,21 @@ export function hiddenError(log: LogLine[], python: string): Diagnosis | null {
 }
 
 /** Explains an install that reached the time limit. pip says so itself when it is still searching for versions. */
+/** pytest shows only an F for a test that fails, and says why at the very end. */
+export const showsFailedTest = (log: LogLine[]): boolean =>
+  log.some((l) => /^\S+\.py [.sxX]*[FE][.sxXFE]*(\s+\[\s*\d+%\])?\s*$|^[.sxX]*[FE][.sxXFE]*\s+\[\s*\d+%\]\s*$|^\S+::\S.* FAILED\b|^test\w* \(.*\.\.\. (FAIL|ERROR)$/.test(l.text));
+
+export function failedTests(command: string): Diagnosis {
+  return {
+    kind: "unknown",
+    rule: "other",
+    title: "Some of the project's own tests fail",
+    cause: "The tests were still running at the time limit, and at least one had failed by then.",
+    fix: "Read the log, then correct the test or the project.",
+    text: command,
+  };
+}
+
 export function diagnoseTimeout(log: LogLine[], command: string, minutes: number, python: string, downloading = false): Diagnosis {
   const searching = log.findLast((l) => /^\s*INFO: (?:pip is still looking at multiple versions of|This is taking longer than usual)/.test(l.text));
   // These lines, without an indent, come after pip has made its choice. From there on it is only slow.

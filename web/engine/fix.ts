@@ -1,6 +1,7 @@
+import { posix as path } from "node:path";
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
-import type { GuideStep } from "./guide";
+import { ENV_TOOL, type GuideStep, guidePython } from "./guide";
 import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -52,12 +53,16 @@ export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|
 const KNOWN_PACKAGES: Record<string, string> = {
   cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
   ...Object.fromEntries(
-    ("numpy scipy pandas matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
+    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
 };
 export const isKnownPackage = (name: string) => Object.values(KNOWN_PACKAGES).includes(name.toLowerCase());
+/** Names that conda uses for packages that pip knows by another one. Lists made with `conda list` have them. */
+const CONDA_NAMES: Record<string, string> = {
+  pytorch: "torch", "msgpack-python": "msgpack", "matplotlib-base": "matplotlib", "py-opencv": "opencv-python", pytables: "tables", "py-xgboost": "xgboost",
+};
 const SYSTEM_PACKAGES: Record<string, string> = {
   ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
 };
@@ -100,6 +105,8 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
   if (example !== undefined) {
     const at = guide.indexOf(`\n${example}\n`);
     if (at >= 0) index = guide.slice(0, at + 1).split("\n").length - 1;
+    // The guide may show it as typed at the prompt of Python.
+    else index = lines.findIndex((l) => l.trim() === `>>> ${example.split("\n")[0]}`);
   } else index = findCommand(guide, command)?.index ?? -1;
   if (index < 0) return null;
   while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
@@ -118,7 +125,7 @@ const LIBRARY_PACKAGES: Record<string, string> = {
 /** Adds an install command where a reader needs it: after the other installs, before the step that fails. */
 function addInstall(project: Project, problem: Problem, steps: GuideStep[], make: (pip: string) => string): Files | null {
   const guide = project.files[project.guidePath];
-  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !/ install uv$/.test(c));
+  const installs = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).filter((c) => /\binstall\b/.test(c) && !ENV_TOOL.test(c));
   const last = installs.at(-1);
   const pip = last?.match(/^(?:sudo\s+)?(?:python3?\s+-m\s+)?pip3?(?=\s)/)?.[0] ?? "pip";
   const line = make(pip);
@@ -129,7 +136,10 @@ function addInstall(project: Project, problem: Problem, steps: GuideStep[], make
       : last
         ? changeLines(guide, last, (prefix, old) => [old, prefix + line])
         : null;
-  const result = text ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]);
+  // "Run `pip install tiny`" in a sentence gets the package next to the first one.
+  const more = line.match(/ install ([^-].*)$/)?.[1];
+  const inSentence = last && more && / install [^-]/.test(last) && guide.includes(`\`${last}\``) ? guide.replace(`\`${last}\``, () => `\`${last} ${more}\``) : null;
+  const result = text ?? inSentence ?? addBlockBefore(guide, problem.command, "Install the packages it needs first:", [line]) ?? addBlockBeforeSentence(guide, problem.command, "Run this first:", [line]);
   return result ? { [project.guidePath]: result } : null;
 }
 
@@ -262,6 +272,64 @@ function addBlockBeforeSentence(guide: string, command: string, sentence: string
 
 const ENVIRONMENT = ["python3 -m venv .venv", "source .venv/bin/activate"];
 
+/** These install outside the environment or manage Python on their own. */
+const ownPython = (steps: GuideStep[]) => steps.some((s) => s.commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c)));
+
+/** Makes the environment with another Python, and may install something in it before everything else. */
+function newEnvironment(project: Project, steps: GuideStep[], version: string, uv: string, first: string[] = []): string | null {
+  const commands = steps.flatMap((s) => s.commands);
+  const guide = project.files[project.guidePath];
+  const folder = `.venv-py${version.replace(".", "")}`;
+  const added = [`pip install ${uv}`, `uv venv --seed --python ${version} ${folder}`, `source ${folder}/bin/activate`, ...first];
+  // After the guide's own environment, or in front of its first command.
+  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
+  const next = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
+  const sentence = `Create an environment with Python ${version} first:`;
+  const all = [...ENVIRONMENT, ...added];
+  return (
+    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
+    (next &&
+      (changeLines(guide, next, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
+        addBlockBeforeSentence(guide, next, sentence, all) ??
+        addBlockBefore(guide, next, sentence, all))) ||
+    null
+  );
+}
+
+/** The last Python that has these old versions of TensorFlow. Newer versions of uv no longer bring Python 3.7 along. */
+const OLD_TENSORFLOW = {
+  "tensorflow-1": { name: "TensorFlow 1", limit: "tensorflow<2", python: "3.7", uv: '"uv<0.7"', pin: /\btensorflow(-gpu)?\s*==\s*1\./ },
+  "tensorflow-2.3": { name: "TensorFlow 2.3", limit: "tensorflow<2.4", python: "3.8", uv: "uv", pin: /\btensorflow(-gpu)?\s*==\s*2\.[0-3]\b/ },
+};
+
+/** Without a limit, pip would add a protobuf that an old TensorFlow cannot use. */
+function useOldTensorflow(project: Project, steps: GuideStep[], rule: keyof typeof OLD_TENSORFLOW): Fix | null {
+  if (guidePython(steps) || ownPython(steps)) return null;
+  const { name, limit, python, uv, pin } = OLD_TENSORFLOW[rule];
+  const pinned = Object.entries(project.files).some(([path, text]) => (isRequirements(path) || path === project.guidePath) && pin.test(text));
+  const text = newEnvironment(project, steps, python, uv, [`pip install ${pinned ? "" : `"${limit}" `}"protobuf<3.21"`]);
+  return text ? { description: `Created the environment with Python ${python}, which uv installs, and installed ${pinned ? `a protobuf that fits ${name}` : name} there first.`, files: { [project.guidePath]: text }, python } : null;
+}
+
+/** Corrects a `cd` into a folder that is in the project only once, but in another place. */
+function correctFolder(project: Project, problem: Problem, steps: GuideStep[], wrong: string): Fix | null {
+  const folders = [...new Set(project.tree.flatMap((p) => p.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"))))];
+  const places = folders.filter((f) => f === wrong || f.endsWith(`/${wrong}`));
+  const commands = steps.flatMap((s) => s.commands);
+  const cloned = commands.findIndex((c) => c.startsWith("git clone "));
+  if (places.length !== 1 || cloned < 0) return null;
+  // Where the guide is at this point, counted from the project's folder that the first `cd` enters
+  let here = "";
+  for (const c of commands.slice(cloned + 2, commands.indexOf(problem.command))) {
+    const to = c.match(/^cd\s+(\S+)$/)?.[1];
+    if (to) here = path.join(here, to);
+  }
+  if (/^(\/|~|\.\.)|[$]/.test(here)) return null;
+  const right = path.relative(path.join("/", here), path.join("/", places[0]));
+  const text = right && changeLines(project.files[project.guidePath], problem.command, (_, line) => [line.replace(/\bcd\s+\S+/, `cd ${right}`)]);
+  return text ? { description: `Corrected the path of the folder ${wrong} to ${right}.`, files: { [project.guidePath]: text } } : null;
+}
+
 /** Makes the environment with another Python. uv brings that Python along, so nothing on the system changes. */
 function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix | null {
   const { rule, subject, python } = problem.diagnosis;
@@ -269,25 +337,10 @@ function usePython(project: Project, problem: Problem, steps: GuideStep[]): Fix 
   const needs = rule === "no-version" && subject?.includes("==") ? new RegExp(`\\b${escape(subject.split("==")[1])} Requires-Python ([^;]+)`) : null;
   const range = problem.diagnosis.range ?? (needs ? problem.log.map((l) => l.text.match(needs)?.[1]).find(Boolean) : undefined);
   if (!range && rule !== "no-set") return null;
-  const commands = steps.flatMap((s) => s.commands);
-  // These install outside the environment or manage Python on their own.
-  if (!python || commands.some((c) => /\bsudo\b.*\bpip3?\b|\s--user\b|^(conda|mamba|poetry|uv)\b/.test(c))) return null;
+  if (!python || ownPython(steps)) return null;
   const choice = choosePython({ current: python, range, worked: problem.worked ?? [], files: { ...project.files, ...project.evidence } });
   if (!choice) return null;
-  const guide = project.files[project.guidePath];
-  const folder = `.venv-py${choice.version.replace(".", "")}`;
-  const added = ["pip install uv", `uv venv --seed --python ${choice.version} ${folder}`, `source ${folder}/bin/activate`];
-  // After the guide's own environment, or in front of its first command.
-  const activate = commands.findLast((c) => /^(source|\.)\s+\S*\bactivate$/.test(c));
-  const first = steps.slice(1).flatMap((s) => (s.name === "Create environment" ? [] : s.commands))[0];
-  const sentence = `Create an environment with Python ${choice.version} first:`;
-  const all = [...ENVIRONMENT, ...added];
-  const text =
-    (activate && changeLines(guide, activate, (prefix, line) => [line, ...added.map((c) => prefix + c)])) ||
-    (first &&
-      (changeLines(guide, first, (prefix, line) => [...all.map((c) => prefix + c), line]) ??
-        addBlockBeforeSentence(guide, first, sentence, all) ??
-        addBlockBefore(guide, first, sentence, all)));
+  const text = newEnvironment(project, steps, choice.version, "uv");
   return text ? { description: `Created the environment with Python ${choice.version}, which uv installs. ${choice.reason}`, files: { [project.guidePath]: text }, python: choice.version } : null;
 }
 
@@ -329,7 +382,7 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "old-pip": {
       const added = addInstall(project, problem, steps, (pip) => `${pip} install --upgrade pip`);
-      return added && { description: "Upgraded pip first. A newer pip installs what a package needs for its build by itself.", files: added };
+      return added && { description: "Upgraded pip first. The one in a new environment is too old for these packages.", files: added };
     }
 
     case "removed-part": {
@@ -348,7 +401,7 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const inList = limitPackage(project, problem, steps, name, limit);
       if (inList && !inList.files[guidePath]) return { ...inList, description: `${inList.description} ${reason}` };
       // Before the other installs, so that pip does not first bring the newest version.
-      const first = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).find((c) => /\bpip3? install\b/.test(c) && !/ install (--upgrade pip|uv|virtualenv)$/.test(c));
+      const first = steps.filter((s) => s.kind === "setup").flatMap((s) => s.commands).find((c) => /\bpip3? install\b/.test(c) && !ENV_TOOL.test(c) && !/ install --upgrade pip$/.test(c));
       const pip = first?.match(/^.*?\bpip3?(?= install\b)/)?.[0];
       const line = `${pip} install "${name}<${limit}"`;
       if (!first || guide.includes(line)) return null;
@@ -357,6 +410,9 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "numpy-abi":
       return limitNumpy(project, problem, steps, "2");
+
+    case "protobuf":
+      return limitPackage(project, problem, steps, "protobuf", "3.21");
 
     case "apt-package": {
       // Python 2 packages are gone. The ones for Python 3 have the same names with a 3.
@@ -404,7 +460,9 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const module = subject!;
       // A folder of the project itself is not something pip can install.
       if (project.tree.some((p) => p === `${module}.py` || p.startsWith(`${module}/`))) return null;
-      const name = KNOWN_PACKAGES[module];
+      // The project's own setup file may ask for it, for example only for its tests.
+      const named = /^[\w-]+$/.test(module) && ["setup.py", "setup.cfg", "pyproject.toml"].some((f) => new RegExp(`(["'])${escape(module)}(\\[[\\w, -]+\\])?\\s*([=<>~!][^"']*)?\\1\\s*[,\\]]`).test(files[f] ?? ""));
+      const name = KNOWN_PACKAGES[module] ?? (named ? module : undefined);
       const list = listed(files, name ?? module);
       const used = steps.flatMap((s) => s.commands).some((c) => list && c.includes(list));
       if (list && !used) {
@@ -417,7 +475,22 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return added && { description: `Added the missing step pip install ${name}.`, files: added };
     }
 
+    case "tensorflow-1":
+    case "tensorflow-2.3":
+      if (!guidePython(steps)) return useOldTensorflow(project, steps, rule);
+      // With the right Python, the pin may still name a release that was never made for it.
+    // falls through
     case "no-version": {
+      if (/^(python$|python[=<>])/.test(subject!) || CONDA_NAMES[subject!.split(/[=<>~!\[]/)[0].toLowerCase()]) {
+        const changed = changeFiles(files, (text, path) =>
+          isRequirements(path)
+            ? text
+                .replace(/^python[ \t]*[=<>~!][^\n]*\n?/gim, "")
+                .replace(/^([\w-]+)(?=[ \t]*([=<>~!;#]|\r?$))/gm, (name) => CONDA_NAMES[name.toLowerCase()] ?? name)
+            : text,
+        );
+        return changed && { description: `Replaced the names that conda uses with the ones that pip knows in ${Object.keys(changed).join(" and ")}.`, files: changed };
+      }
       const pin = subject!.match(/^([\w.-]+)==([\d.]+)$/);
       const offered = problem.log.findLast((l) => /from versions: /.test(l.text))?.text.match(/from versions: ([^)]*)/)?.[1];
       if (!pin || !offered) return null;
@@ -448,7 +521,24 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
 
+    case "keras-3": {
+      const both = (pip: string) => `${pip} install tf_keras && export TF_USE_LEGACY_KERAS=1`;
+      if (steps.some((s) => s.commands.some((c) => c.includes("TF_USE_LEGACY_KERAS")))) return null;
+      const added = addInstall(project, problem, steps, both);
+      if (!added) return null;
+      // On lines of their own, except inside a sentence
+      const text = added[guidePath].replace(/^(\s*(?:\$\s+)?)(\S.* install tf_keras) && (export TF_USE_LEGACY_KERAS=1)$/m, "$1$2\n$1$3");
+      return { description: "Added Keras 2, which is the package tf_keras, and told TensorFlow to use it.", files: { [guidePath]: text } };
+    }
+
+    case "keras-too-new": {
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install "keras<2.4"`);
+      return added && { description: "Added a step that limits keras to a version that fits the older TensorFlow.", files: added };
+    }
+
     case "missing-file": {
+      const wrong = problem.command.match(/^cd\s+(?:\.\/)?([\w./-]*\w)\/?$/)?.[1];
+      if (wrong) return correctFolder(project, problem, steps, wrong);
       // The script is in the project, only in another folder. One place to look leaves no doubt.
       const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
       if (!script || !subject!.endsWith(script)) {

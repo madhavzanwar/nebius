@@ -186,10 +186,14 @@ export class Container {
     this.state = ++this.lastState;
     const to = `/tmp/.shell-state-${this.state}`;
     const script = [
-      `trap 'code=$?; { export -p; printf "cd %q\\n" "$PWD"; } > ${to}; ${watcher ? "kill $watcher 2>/dev/null; " : ""}exit $code' EXIT`,
+      `trap 'code=$?; set +a; { export -p; printf "cd %q\\n" "$PWD"; } > ${to}; ${watcher ? "kill $watcher 2>/dev/null; " : ""}exit $code' EXIT`,
       // The copy stays in use when the command is killed before it can write its own.
       `[ -f ${from} ] && cp ${from} ${to} && . ${from}`,
       ...(watcher ? [`{ ${watcher}; } >/dev/null 2>&1 & watcher=$!; disown`] : []),
+      // Without this, `python a.py | tee log` counts as working even when a.py stops with an error.
+      "set -o pipefail",
+      // Every command gets a shell of its own, so a variable that one sets has to be exported for the next.
+      "set -a",
       command,
     ].join("\n");
     return new Promise((resolve, reject) => {
@@ -238,7 +242,8 @@ export class Container {
         if (this.stopped) return reject(this.stopped);
         if (rest) emit(rest);
         const outOfTime = Date.now() - started >= longest * 1000;
-        if (code === 0) resolve("passed");
+        // In `yes | head` the first program is cut off when the second has enough. That is no error.
+        if (code === 0 || (code === 141 && command.includes("|"))) resolve("passed");
         else if (stopped || (outOfTime && longest === limitSeconds)) resolve("timeout");
         else resolve(outOfTime ? "downloading" : "failed");
         if (code === 137 && !stopped && !outOfTime) onLine("Killed");
