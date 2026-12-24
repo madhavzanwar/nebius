@@ -3,12 +3,17 @@ import { GeistSans } from "geist/font/sans";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { NavLink } from "@/components/nav-link";
 import { site } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: site.name, template: `%s · ${site.name}` },
   description: site.description,
+  // The address of the public site, for the preview that a shared link shows
+  metadataBase: new URL(process.env.SITE_URL || "http://localhost:3000"),
+  openGraph: { type: "website", siteName: site.name },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = { themeColor: "#0e0f11", colorScheme: "dark" };
@@ -34,9 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </svg>
               {site.name}
             </Link>
-            <Link href="/runs/example" className="py-2 text-muted transition-colors hover:text-ink">
-              Example run
-            </Link>
+            <NavLink href="/runs/example">Example run</NavLink>
           </nav>
         </div>
         {children}

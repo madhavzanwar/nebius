@@ -1,4 +1,9 @@
+"use client";
+
 import clsx from "clsx";
+import { ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
 import {
   type Attempt,
   type Cell,
@@ -9,8 +14,16 @@ import {
   machineStatus,
   type RunPlan,
   type StepStatus,
+  statusText,
 } from "@/lib/run";
-import { StatusIcon, statusColor, statusText } from "./ui";
+import { StatusIcon, statusColor } from "./ui";
+
+/** True once the status changed while it was on screen, so nothing moves on a fresh page. */
+function useChanged(status: StepStatus): boolean {
+  const [last, setLast] = useState({ status, changed: false });
+  if (last.status !== status) setLast({ status, changed: true });
+  return last.changed;
+}
 
 export function MachineHead({ machine }: { machine: Machine }) {
   return (
@@ -33,35 +46,52 @@ const resultText: Record<StepStatus, string> = {
   skipped: "Skipped",
 };
 
-export function ResultCell({ status }: { status: StepStatus }) {
-  return (
-    <td
-      className={clsx(
-        "border-l border-line px-1 py-3 font-medium transition-colors duration-200 sm:px-3",
-        status === "passed" && "bg-pass/12",
-        status === "failed" && "bg-fail/12",
-        statusColor[status],
-      )}
-    >
-      <span className="flex items-center justify-center gap-2 sm:justify-start">
-        <StatusIcon status={status} className="max-sm:hidden" />
+/** With a link, the whole cell opens the log that proves the result. */
+export function ResultCell({ status, detail, link }: { status: StepStatus; detail?: string; link?: { href: string; label: string } }) {
+  const changed = useChanged(status);
+  const content = (
+    <>
+      <StatusIcon status={status} className="max-sm:hidden" />
+      <span className="min-w-0 max-sm:text-center">
         <span className="max-sm:text-caption">{resultText[status]}</span>
+        {detail && <span className="block text-caption font-normal wrap-anywhere text-muted">{detail}</span>}
       </span>
+    </>
+  );
+  return (
+    <td className={clsx("relative border-l border-line p-0 font-medium", statusColor[status])}>
+      {(status === "passed" || status === "failed") && (
+        <span key={status} aria-hidden className={clsx("absolute inset-0", status === "passed" ? "bg-pass/12" : "bg-fail/12", changed && "sweep")} />
+      )}
+      {link ? (
+        <Link
+          href={link.href}
+          className="group relative flex h-full items-center justify-center gap-2 px-1 py-3 -outline-offset-2 transition-colors hover:bg-ink/6 focus-visible:-outline-offset-2 sm:justify-start sm:px-3"
+        >
+          {content}
+          <span className="sr-only">. {link.label}</span>
+          <ArrowRight aria-hidden className="ml-auto size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 max-sm:hidden" />
+        </Link>
+      ) : (
+        <span className="relative flex items-center justify-center gap-2 px-1 py-3 sm:justify-start sm:px-3">{content}</span>
+      )}
     </td>
   );
 }
 
 function StepCell({ cell, now }: { cell: Cell; now: number }) {
+  const changed = useChanged(cell.status);
+  const timed = cell.startedAt !== undefined && (cell.status === "passed" || cell.status === "running");
   const label =
     cell.status === "passed" || cell.status === "running"
       ? formatDuration((cell.endedAt ?? now) - (cell.startedAt ?? now))
       : statusText[cell.status];
   return (
     <>
-      <StatusIcon status={cell.status} />
+      <StatusIcon key={cell.status} status={cell.status} className={clsx(changed && cell.status !== "running" && "land")} />
       <span
         className={clsx(
-          "max-sm:hidden",
+          timed ? "max-sm:text-caption" : "max-sm:hidden",
           cell.status === "failed" ? "font-medium text-fail" : cell.status === "waiting" ? "text-faint" : "text-muted",
           (cell.status === "passed" || cell.status === "running") && "font-mono text-code tabular-nums",
         )}
@@ -117,7 +147,7 @@ export function Matrix({
               {plan.machines.map((machine) => {
                 const cell = attempt[machine.id][step.id];
                 const isSelected = selected?.machine === machine.id && selected.step === step.id;
-                const layout = "flex h-10 w-full items-center justify-center gap-2 sm:justify-start sm:px-3";
+                const layout = "flex h-10 w-full items-center justify-center gap-1.5 pointer-coarse:h-11 sm:justify-start sm:gap-2 sm:px-3";
                 const openable = onSelect && cell.log.length > 0;
                 return (
                   <td
@@ -131,12 +161,12 @@ export function Matrix({
                       <button
                         type="button"
                         aria-pressed={isSelected}
-                        aria-label={`${step.name}, ${machineName(machine)}: ${statusText[cell.status]}. Show log`}
+                        aria-label={`${step.name}, ${machineName(machine)}: ${statusText[cell.status]}${cell.status === "passed" ? ` ${formatDuration((cell.endedAt ?? now) - (cell.startedAt ?? now))}` : ""}. Show log`}
                         onClick={() => onSelect({ machine: machine.id, step: step.id })}
                         className={clsx(
                           layout,
                           "transition-colors -outline-offset-2 focus-visible:-outline-offset-2",
-                          isSelected && "inset-ring-2",
+                          isSelected && "inset-ring-2 forced-colors:outline-2",
                           isSelected && (cell.status === "failed" ? "inset-ring-fail" : "bg-raised inset-ring-muted"),
                           !isSelected && (cell.status === "failed" ? "hover:bg-fail/12" : "hover:bg-raised"),
                         )}

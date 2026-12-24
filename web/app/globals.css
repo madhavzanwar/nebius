@@ -87,6 +87,68 @@
   }
 }
 
+/* Motion rules: ../design.md, section 6 */
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+@keyframes sweep {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@utility appear {
+  animation: appear 200ms var(--default-transition-timing-function) backwards;
+}
+@utility land {
+  animation: land 200ms var(--default-transition-timing-function);
+}
+@utility sweep {
+  animation: sweep 240ms var(--default-transition-timing-function);
+}
+@utility fill {
+  animation: fill linear;
+}
+
+[data-paused] .animate-spin {
+  animation-play-state: paused;
+}
+
+/* An invisible slider over the timeline. The thumb is thin, so the line sits where the pointer is. */
+@utility scrub {
+  appearance: none;
+  background: none;
+  cursor: ew-resize;
+  opacity: 0;
+  &::-webkit-slider-runnable-track {
+    height: 100%;
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 1px;
+    height: 100%;
+  }
+  &::-moz-range-thumb {
+    width: 1px;
+    height: 100%;
+    border: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

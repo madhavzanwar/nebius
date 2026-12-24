@@ -71,6 +71,10 @@ function markChangedWords(lines: DiffLine[]): DiffLine[] {
       while (head < shortest && x.text[head] === y.text[head]) head++;
       let tail = 0;
       while (tail < shortest - head && x.text.at(-1 - tail) === y.text.at(-1 - tail)) tail++;
+      // Never cut a word in two: go back to where it starts, and on to where it ends.
+      const cuts = (text: string, at: number) => /\w/.test(text[at - 1] ?? "") && /\w/.test(text[at] ?? "");
+      while (head > 0 && (cuts(x.text, head) || cuts(y.text, head))) head--;
+      while (tail > 0 && (cuts(x.text, x.text.length - tail) || cuts(y.text, y.text.length - tail))) tail--;
       if (head + tail > 0) {
         x.changed = [head, x.text.length - tail];
         y.changed = [head, y.text.length - tail];

@@ -35,7 +35,8 @@ export async function findRun(id: string): Promise<SavedRun | null> {
   if (live) return live;
   if (!/^[\da-f]{8}$/.test(id)) return null;
   try {
-    return JSON.parse(await readFile(fileOf(id), "utf8"));
+    const run: Partial<SavedRun> = JSON.parse(await readFile(fileOf(id), "utf8"));
+    return run.plan && run.report && run.events ? (run as SavedRun) : null;
   } catch {
     return null;
   }

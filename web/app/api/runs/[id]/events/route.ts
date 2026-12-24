@@ -1,9 +1,12 @@
-import { runs } from "@/engine/store";
+import { findRun, runs } from "@/engine/store";
 import type { RunEvent } from "@/lib/run";
 
 /** Sends every event after `from`, then new ones as they happen. The event id is its position. */
 export async function GET(request: Request, { params }: RouteContext<"/api/runs/[id]/events">) {
-  const run = runs.get((await params).id);
+  const { id } = await params;
+  const saved = await findRun(id);
+  // A finished run may have left the memory already. Its saved events end the stream just the same.
+  const run = runs.get(id) ?? (saved?.done ? { events: saved.events, listeners: new Set<(event: RunEvent) => void>() } : null);
   if (!run) return new Response(null, { status: 404 });
 
   const resumed = request.headers.get("last-event-id");

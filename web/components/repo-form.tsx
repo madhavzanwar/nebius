@@ -1,16 +1,23 @@
 "use client";
 
 import clsx from "clsx";
-import { LoaderCircle } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { parseRepo } from "@/lib/repo";
 import { Button } from "./ui";
 
+const EXAMPLES = ["openai/gpt-2", "karpathy/minbpe", "tkipf/pygcn"];
+
+/** Longer than the server needs for the slowest project */
+const LONGEST_START_MS = 180_000;
+
 type State = { kind: "ready" } | { kind: "starting" } | { kind: "invalid" | "failed"; message: string };
 
 export function RepoForm() {
   const [state, setState] = useState<State>({ kind: "ready" });
+  const [link, setLink] = useState("");
+  const project = parseRepo(link);
   const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const invalid = state.kind === "invalid";
@@ -23,12 +30,17 @@ export function RepoForm() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ repo: link }),
+        signal: AbortSignal.timeout(LONGEST_START_MS),
       });
-      const body = await response.json();
-      if (response.ok) router.push(`/runs/${body.id}`);
-      else setState({ kind: "failed", message: body.error });
-    } catch {
-      setState({ kind: "failed", message: "The server did not answer. Check your connection and try again." });
+      const body = await response.json().catch(() => null);
+      if (response.ok && body?.id) router.push(`/runs/${body.id}`);
+      else setState({ kind: "failed", message: body?.error ?? "The server could not start this test. Try again in a minute." });
+    } catch (error) {
+      const slow = error instanceof DOMException && error.name === "TimeoutError";
+      setState({
+        kind: "failed",
+        message: slow ? "This project took too long to read. Try again in a minute." : "The server did not answer. Check your connection and try again.",
+      });
     }
   }
 
@@ -38,8 +50,7 @@ export function RepoForm() {
       onSubmit={(e) => {
         e.preventDefault();
         if (starting) return;
-        const link = input.current!.value;
-        if (parseRepo(link)) return void start(link);
+        if (project) return void start(link);
         setState({ kind: "invalid", message: "That is not a GitHub project link. Paste one like github.com/owner/project." });
         input.current!.focus();
       }}
@@ -52,7 +63,6 @@ export function RepoForm() {
           ref={input}
           id="repo"
           name="repo"
-          type="url"
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
@@ -60,13 +70,17 @@ export function RepoForm() {
           aria-invalid={invalid}
           aria-describedby="repo-message"
           readOnly={starting}
-          onChange={() => setState({ kind: "ready" })}
+          value={link}
+          onChange={(e) => {
+            setLink(e.target.value);
+            setState({ kind: "ready" });
+          }}
           className={clsx(
             "h-11 min-w-0 rounded-control border bg-surface px-3.5 font-mono text-field placeholder:text-faint sm:flex-1 sm:text-body",
             invalid ? "border-fail" : "border-line-strong",
           )}
         />
-        <Button type="submit" variant="primary" aria-disabled={starting} className="h-11 px-5">
+        <Button type="submit" variant="primary" aria-disabled={starting} className="h-11 px-5 aria-disabled:cursor-progress aria-disabled:opacity-60">
           {starting && <LoaderCircle aria-hidden className="animate-spin" />}
           Test setup
         </Button>
@@ -74,10 +88,39 @@ export function RepoForm() {
       <p
         id="repo-message"
         role="status"
-        className={clsx("mt-2 min-h-[42px]", "message" in state ? "text-fail" : "text-muted")}
+        className={clsx("mt-2 min-h-[42px] sm:min-h-[33px]", "message" in state ? "text-fail" : "text-muted")}
       >
-        {"message" in state ? state.message : starting ? "Reading the guide…" : "Public projects only. A test takes a few minutes."}
+        {"message" in state ? state.message : starting ? "Reading the guide…" : project ? (
+          <span key={project} className="appear inline-flex max-w-full items-center gap-2 text-ink">
+            <Check aria-hidden className="size-4 shrink-0" />
+            <span className="min-w-0">
+              Ready to test{" "}
+              <span translate="no" className="font-mono text-code break-all">
+                {project}
+              </span>
+            </span>
+          </span>
+        ) : "Public projects only. A test takes a few minutes."}
       </p>
+      <div role="group" aria-label="Projects to try" className="flex flex-wrap items-center gap-2">
+        <span className="text-muted">Try</span>
+        {EXAMPLES.map((name) => (
+          <button
+            key={name}
+            type="button"
+            translate="no"
+            disabled={starting}
+            onClick={() => {
+              setLink(`github.com/${name}`);
+              setState({ kind: "ready" });
+              input.current!.focus();
+            }}
+            className="h-8 rounded-control border border-line px-2.5 font-mono text-code text-muted transition-colors hover:border-line-strong hover:text-ink disabled:pointer-events-none pointer-coarse:h-11"
+          >
+            {name}
+          </button>
+        ))}
+      </div>
     </form>
   );
 }

@@ -187,6 +187,16 @@ export interface CellRef {
   step: string;
 }
 
+/** The attempt and the log that a link asks for. Null when it asks for nothing that this run has. */
+export function openFrom(query: { get(name: string): string | null }, plan: RunPlan, state: RunState): { attempt: number; cell: CellRef | null } | null {
+  const asked = query.get("attempt") ?? "";
+  const attempt = Number(asked);
+  if (!/^\d$/.test(asked) || attempt >= state.attempts.length) return null;
+  const machine = plan.machines.find((m) => m.id === query.get("machine"));
+  const step = planOf(plan, state, attempt).steps.find((s) => s.id === query.get("step"));
+  return { attempt, cell: machine && step ? { machine: machine.id, step: step.id } : null };
+}
+
 /** What to show when the user has not picked a cell: the first failure, else the latest activity. */
 export function defaultCell(plan: RunPlan, attempt: Attempt): CellRef {
   const refs = plan.machines.flatMap((m) => plan.steps.map((s) => ({ machine: m.id, step: s.id })));
@@ -198,6 +208,15 @@ export function defaultCell(plan: RunPlan, attempt: Attempt): CellRef {
   const first = refs.filter((r) => r.machine === plan.machines[0].id);
   return first.findLast((r) => cellOf(r).status !== "waiting") ?? first[0];
 }
+
+export const statusText: Record<StepStatus, string> = {
+  waiting: "Waiting",
+  running: "Running",
+  passed: "Passed",
+  failed: "Failed",
+  untested: "Not tested",
+  skipped: "Skipped",
+};
 
 export const machineName = (m: Machine): string => `Python ${m.python}, ${m.gpu ? "GPU" : "CPU"}`;
 

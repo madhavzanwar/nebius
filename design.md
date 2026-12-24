@@ -76,33 +76,41 @@ Geist Sans for the interface. Geist Mono for anything a developer could paste: c
 
 ## 6. Motion
 
-- 120ms for hover and press, 200ms for things that appear. Ease-out.
-- The one memorable moment is the matrix turning from red to green in the second attempt. Nothing else competes with it.
-- Playback that runs by itself can always be paused or skipped.
-- With `prefers-reduced-motion`, spinners stop and transitions are off. Results still update.
+- 120ms for hover and press, 200ms for things that appear, with a rise of 4px at most. 240ms for the result of a machine, which fills from left to right. Ease-out.
+- The one memorable moment is the matrix turning from red to green. It happens in the run, and once on the homepage. Nothing else competes with it.
+- Motion shows a change that happened while someone was looking. Nothing moves on a fresh page or loops for decoration.
+- Playback that runs by itself can always be paused or skipped, and it stops as soon as someone takes over. Paused means that spinners stand still too.
+- A recorded run may shorten its long waits, and the screen says so. Every failed test stays for two seconds. The clock and all durations stay the real ones.
+- With `prefers-reduced-motion`, spinners stop, transitions are off and nothing plays by itself. Results still update.
 
 ## 7. Components
 
-**Matrix.** Rows are steps, columns are machines. A real `<table>` with row and column headers. Each finished or running cell is a button that opens its log. States: waiting, running, passed, failed, not tested, skipped. "Not tested" is blue: our machine could not run the step, so it never counts against the guide. On phones the cells show icons only, and the full status stays in the accessible name.
+**Matrix.** Rows are steps, columns are machines. A real `<table>` with row and column headers. Each finished or running cell is a button that opens its log. States: waiting, running, passed, failed, not tested, skipped. "Not tested" is blue: our machine could not run the step, so it never counts against the guide. On phones the cells show an icon and the time, and the full status stays in the accessible name. In a report, each result says where it broke or how long it took, and opens that log.
+
+**Guide story.** On the homepage. The recorded run in one click per attempt: the matrix, what the fix changed, and the log line that proves the result. It plays once when it comes into view.
+
+**Timeline.** The run on its real clock, one lane per machine and one bar per step. In a recorded run it is a slider: dragging or the arrow keys open any moment and pause there. A live run has no known end, so it shows only what has happened.
+
+**Change strip.** Above the matrix of a fix: the sentence that explains it, and the commands before and after.
 
 **Run playback.** Pause and skip while it runs, replay when it ends. The picked attempt and cell are kept in the URL, so a refresh or a shared link opens the same log.
 
-**Log viewer.** Inset surface, line numbers, error lines tinted and marked. It opens the first failure by itself, until the user picks a cell; after that it never moves the selection. It follows new lines only while the user is at the bottom.
+**Log viewer.** Inset surface, line numbers, error lines tinted. The line that the report quotes has the strongest tint, and the log opens there. It opens the first failure by itself, until the user picks a cell; after that it never moves the selection. It follows new lines only while the user is at the bottom.
 
 **Diff.** Unified, with +/− signs, old and new line numbers, and changed words marked.
 
 **Buttons.** One primary (white) button per screen. Others are bordered or plain text. Labels are verbs that name the result: "Test setup", "Copy patch". 36px high, 44px on touch screens.
 
-**Link field.** Validates when submitted, not while typing. The error says what to paste. Accepts `github.com/owner/repo` with or without `https://`.
+**Link field.** Shows an error only when submitted. A link it understands is confirmed while typing, in neutral ink, because nothing has passed yet. The error says what to paste. Accepts `github.com/owner/repo` with or without `https://`, the SSH form and `owner/repo`.
 
-**Attempt switch.** "Original guide" and "Fixed guide". Shows the pass count for each.
+**Attempt switch.** "Original guide", "Fix 1", "Fix 2" and so on, the same names everywhere, so no tab changes its name during a run. Shows the pass count for each.
 
 ## 8. Words
 
 - Plain English, short sentences, second person.
 - Name the cause, then the effect: "The guide installs CPU-only PyTorch, so the model never used the GPU."
 - Use one word for one thing: **guide** (not docs or README), **machine** (not environment or runner), **step**, **attempt**.
-- Work in progress ends with an ellipsis: "Fixing it…". Placeholders show an example and end the same way.
+- Work in progress ends with an ellipsis: "Looking for a fix…". Placeholders show an example and end the same way.
 - Errors say what happened and what to do next. No apologies, no exclamation marks.
 
 ## 9. Accessibility

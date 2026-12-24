@@ -20,15 +20,6 @@ export function Button({ variant, className, ...props }: ComponentProps<"button"
   return <button type="button" className={buttonClass(variant, className)} {...props} />;
 }
 
-export const statusText: Record<StepStatus, string> = {
-  waiting: "Waiting",
-  running: "Running",
-  passed: "Passed",
-  failed: "Failed",
-  untested: "Not tested",
-  skipped: "Skipped",
-};
-
 export const statusColor: Record<StepStatus, string> = {
   waiting: "text-faint",
   running: "text-run",

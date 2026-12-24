@@ -5,8 +5,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { diffLines, toPatch } from "./diff";
 import { example } from "./example";
+import { pace, toPlayed, toRecorded } from "./pace";
 import { parseRepo } from "./repo";
-import { defaultCell, EXAMPLE_ID, formatDuration, passCount, replay } from "./run";
+import { defaultCell, EXAMPLE_ID, formatDuration, openFrom, passCount, replay } from "./run";
+import { changeBefore } from "./story";
 
 describe("the recorded run on the homepage", () => {
   const { plan, report, events } = example;
@@ -41,11 +43,48 @@ describe("the recorded run on the homepage", () => {
   });
 });
 
+it("opens only what the run has", () => {
+  const { plan, events } = example;
+  const open = (query: string) => openFrom(new URLSearchParams(query), plan, replay(plan, events));
+  expect(open("attempt=1&machine=py312-cpu&step=s4")).toEqual({ attempt: 1, cell: { machine: "py312-cpu", step: "s4" } });
+  expect(open("attempt=1&machine=x&step=s4")).toEqual({ attempt: 1, cell: null });
+  for (const query of ["", "attempt=9", "attempt=-1", "attempt=x", "machine=py312-cpu"]) expect(open(query), query).toBeNull();
+});
+
+describe("playback of the recorded run", () => {
+  const { plan, report, events } = example;
+  const marks = pace(events);
+
+  it("is short, and holds every result long enough to read it", () => {
+    expect(marks.at(-1)!.p).toBeLessThan(30);
+    for (const { t } of events.filter((e) => e.type === "fix.started" || e.type === "run.finished"))
+      expect(toPlayed(marks, t) - marks.findLast((m) => m.t < t)!.p).toBeGreaterThanOrEqual(1.5);
+  });
+
+  it("finds the same moment in both directions", () => {
+    for (const t of [0, 4.4, 20, 100, 177.6, 375]) expect(toRecorded(marks, toPlayed(marks, t))).toBeCloseTo(t);
+    expect(toRecorded(marks, 999)).toBe(375);
+  });
+
+  it("names the commands that each fix changed", () => {
+    const state = replay(plan, events);
+    expect(changeBefore(plan, state, report.findings, 0)).toBeNull();
+    expect(changeBefore(plan, state, report.findings, 1)).toMatchObject({ removed: ["python setup.py install"], added: ["pip install ."] });
+    expect(changeBefore(plan, state, report.findings, 2)).toMatchObject({ removed: [], added: ["cd pygcn"] });
+  });
+});
+
 describe("diff", () => {
   it("marks only the part of a line that changed", () => {
     const [removed, added] = diffLines("Requires Python 3.10.", "Requires Python 3.10 or newer.");
     expect(removed.text.slice(...removed.changed!)).toBe("");
     expect(added.text.slice(...added.changed!)).toBe(" or newer");
+  });
+
+  it("never cuts a word in two", () => {
+    const [removed, added] = diffLines("```python setup.py install```", "```pip install .```");
+    expect(removed.text.slice(...removed.changed!)).toBe("python setup.py install");
+    expect(added.text.slice(...added.changed!)).toBe("pip install .");
   });
 
   const long = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
@@ -71,7 +110,11 @@ it.each([
   ["https://github.com/huggingface/diffusers", "huggingface/diffusers"],
   ["github.com/openai/whisper.git", "openai/whisper"],
   [" https://github.com/a/b/tree/main?x=1 ", "a/b"],
+  ["git@github.com:openai/whisper.git", "openai/whisper"],
+  ["ssh://git@github.com/openai/whisper", "openai/whisper"],
+  ["openai/whisper", "openai/whisper"],
   ["https://gitlab.com/a/b", null],
+  ["gitlab.com/a/b", null],
   ["https://github.com/only-owner", null],
   ["https://evil.com/github.com/a/b", null],
   ["https://github.com/a/..", null],
