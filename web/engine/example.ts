@@ -34,10 +34,10 @@ export function namesMissing(code: string): string[] {
   make(/\bfor\s+([^\n]*?)\s+in\b/g);
   make(/\bas\s+(\(?[\w, ]+\)?)/g);
   make(/\b(?:global|nonlocal)\s+([^\n]+)/g);
-  // `a = 1`, `a, b = f()`, `a: int = 1`, `(a := 1)` and also `f(a=1)`
-  make(/^[ \t]*([\w \t,()[\]*]+?)\s*(?::[^=\n]+)?=(?!=)/gm);
-  make(/(\w+)\s*:?=(?!=)/g);
-  const used = [...text.matchAll(/(?<![\w.])([A-Za-z_]\w*)/g)].map((m) => m[1]);
+  // `a = 1`, `a, b = f()`, `a: int = 1`, `(a := 1)` and also `f(a=1)`, but not `f(a=a)`, which needs an `a`
+  make(/^(?![^=\n]*\w\()[ \t]*([\w([*][\w \t,()[\]*]*?)\s*(?::[^=\n]+)?=(?!=)(?!\s*\1\s*[,)])/gm);
+  make(/\b(\w+)\s*:?=(?!=)(?!\s*\1\s*[,)])/g);
+  const used = [...text.matchAll(/(?<![\w.])([A-Za-z_]\w*)\b(?!\s*=(?!=))/g)].map((m) => m[1]);
   return [...new Set(used)].filter((w) => !made.has(w) && !KEYWORDS.has(w) && !BUILTINS.has(w) && !WELL_KNOWN.has(w));
 }
 
@@ -56,7 +56,7 @@ const offersChoice = (code: string): boolean => {
 const hasNoImport = (code: string): boolean => !/\bimport\b/.test(bare(code)) && words(bare(code)).some((w) => WELL_KNOWN.has(w));
 
 /** An example that cannot run as it is, because the guide shows only a part of it. */
-export const isPart = (code: string): boolean => /^\s*(=>|->|→)/m.test(bare(code)) || namesMissing(code).length > 0 || offersChoice(code) || hasNoImport(code);
+export const isPart = (code: string): boolean => /^\s*(=>|->|→)|^[ \t]*\w+[ \t]*=[ \t]*$/m.test(bare(code)) || namesMissing(code).length > 0 || offersChoice(code) || hasNoImport(code);
 
 const INPUT = /\.(?:jpe?g|png|bmp|gif|webp|wav|mp3|flac|ogg|m4a|mp4|avi|pdf|csv|npy)$/i;
 

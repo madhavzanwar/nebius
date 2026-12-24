@@ -447,6 +447,7 @@ describe("fixing a guide", () => {
     const steps = read(`${block("uv add tiny-model")}\n${block("import tiny\nprint(tiny.x)", "python")}`);
     expect(steps.map((s) => s.name)).toEqual(["Start in an empty folder", "Create environment", "Install uv", "Install tiny-model", "Run the example code"]);
     expect(steps[2].commands).toContain("uv init --bare --name work");
+    expect(read(`${block("uv add tiny-model\nuv run --with tiny-model python -c 'import tiny'")}\n${block("import tiny\nprint(tiny.x)", "python")}`).map((s) => s.name).at(-1)).toBe("Run the example code");
     expect(read(block("pip install uv\nuv sync\nuv run a.py")).flatMap((s) => s.commands).join()).not.toContain("~/uv");
     expect(read(block("uv sync\nuv run a.py"))[2].commands.join()).not.toContain("UV_PROJECT_ENVIRONMENT");
   });

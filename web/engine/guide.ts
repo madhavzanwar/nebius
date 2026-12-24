@@ -103,7 +103,8 @@ function joinExamples(commands: Command[]): Command[] {
 function classify(text: string): Kind {
   const t = text.replace(/^sudo\s+(-\S+\s+)*/, "").replace(/^([A-Z_]+=\S*\s+)+/, "");
   if (/^git clone\b/.test(t)) return "clone";
-  if (/^uv run\b/.test(t)) return "run";
+  // With -c it only checks the install, and the real example comes after it.
+  if (/^uv run\b(?!.*\s-c\s)/.test(t)) return "run";
   if (ASSIGNMENT.test(text)) return "install";
   if (/^cd\b/.test(t)) return "cd";
   if (/^(source|\.)\s|(^|\s)(-m venv|virtualenv|(conda|mamba) (env )?(create|activate)|uv venv)\b/.test(t)) return "env";
