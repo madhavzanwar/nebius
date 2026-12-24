@@ -11,6 +11,12 @@ export interface GuideStep extends Step {
   withoutGpu?: { commands: string[]; note: string };
 }
 
+/** Whether a changed guide still runs everything that it ran before. Without its last steps, a broken guide would seem to work. */
+export const keepsRuns = (before: GuideStep[], after: GuideStep[]): boolean => {
+  const left = after.map((s) => s.name);
+  return before.filter((s) => s.kind === "run").every((s) => left.includes(s.name) && left.splice(left.indexOf(s.name), 1).length > 0);
+};
+
 /** The steps as a reader with this machine follows them. */
 export const forMachine = (steps: GuideStep[], { gpu }: { gpu: string | null }): GuideStep[] =>
   steps.map(({ withoutGpu, ...step }) => (gpu || !withoutGpu ? step : { ...step, ...withoutGpu }));
@@ -48,7 +54,7 @@ const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|[Pp]ath[\/_ ]t
 /** A comment such as `# ...` leaves nothing for the reader to fill in. */
 const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXAMPLE'", "").replace(/(^|\s)#.*$/gm, ""));
 /** Getting the data ready comes before the demo and is not one itself. */
-const PREPARES = /\b(prepare|preprocess|download)[\w-]*\.(py|sh)\b|-m (spacy download|nltk\.downloader)\b/;
+const PREPARES = /\b(prepare|preprocess|download|(get|fetch)[-_]?(the[-_]?)?data)[\w-]*\.(py|sh)\b|-m (spacy download|nltk\.downloader)\b/;
 /** `download.py 124M` and then `download.py 1558M`: one size of a model is enough. */
 const SIZE = /\s\d+(\.\d+)?[MB]$/i;
 /** An option that keeps a command off the GPU */
@@ -385,7 +391,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
     !COMPOUND.test(text) && [...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)\b/g)].some(([, name]) => open.includes(name) || !(set.has(name) || SYSTEM_VARIABLE.test(name)));
   const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || FILL_IN.test(c.text.split("\n")[0]) || usesOpen(c.text) || ASKS_SERVER.test(c.text) || WINDOWS.test(c.text));
   // A command in the middle of a sentence only counts when the guide has no block that runs something.
-  const inBlocks = sections.some((s) => joinExamples(s.commands).some((c) => c.kind === "run" && !c.inline && !c.excerpt && usable(c)));
+  const inBlocks = sections.some((s) => joinExamples(s.commands).some((c) => c.kind === "run" && !c.inline && !c.excerpt && usable(c) && !PREPARES.test(c.text)));
   if (inBlocks) for (const s of sections) s.commands = s.commands.filter((c) => c.kind !== "run" || !c.inline);
 
   const runsIn = (s: Section) => joinExamples(s.commands).filter((c) => c.kind === "run" && !c.excerpt && usable(c));

@@ -5,7 +5,7 @@ import { bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } 
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
+import { forMachine, guidePython, keepsRuns, packageName, readGuide, withFiles, withImport } from "./guide";
 import { Container, Downloads, isDownloading, MACHINES } from "./machine";
 import { networkRules } from "./network";
 import { findPictures } from "./pictures";
@@ -478,6 +478,22 @@ describe("fixing a guide", () => {
     expect(diagnose([{ level: "output", text: "x.py:3: UserWarning: Failed to initialize NumPy: No module named 'numpy'" }, { level: "error", text: "TypeError: missing dim_head" }], "3.12").text).toBe("TypeError: missing dim_head");
     expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
     expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
+  it("never lets a change drop what the guide runs", () => {
+    const guide = "Run it:\n\n+ `python main.py --size 2` trains it\n\nGet the data set up with `./getdata.sh`.";
+    const fetched = `${block("./getdata.sh")}\n${guide}`;
+    expect(read(fetched).map((s) => s.name)).toEqual(expect.arrayContaining(["Run getdata.sh", "Run main.py"]));
+    expect(keepsRuns(read(guide), read(fetched))).toBe(true);
+    expect(keepsRuns(read(block("python a.py\npython b.py")), read(block("python a.py")))).toBe(false);
+    expect(keepsRuns(read(block("python a.py\npython a.py --x")), read(block("python a.py")))).toBe(false);
+  });
+
+  it("limits a package when its own error names the version", () => {
+    const guide = block("pip install tiny\npython a.py");
+    const error = "ModuleNotFoundError: No module named 'mcp.server.fastmcp'. This is mcp 2.x; see the guide or pin 'mcp<2' to keep running v1 code.";
+    expect(fix(guide, "a.py", error)!.commands).toEqual(expect.arrayContaining(["pip install tiny", 'pip install "mcp<2"', "python a.py"]));
+    expect(fix(guide, "a.py", error.replace("pin 'mcp<2'", "pin 'evil<2'"))).toBeNull();
   });
 
   it("lets pip build a package where it finds what the guide installed before", () => {

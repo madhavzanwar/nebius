@@ -416,6 +416,11 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return added && { description: `Added pip install ${subject}, which the program itself asks for.`, files: added };
     }
 
+    case "asks-limit": {
+      const limit = problem.diagnosis.text.match(new RegExp(`\\bpin ['"\`]?${escape(subject!)}<(\\d[\\d.]*\\d|\\d)`))?.[1];
+      return limit ? limitPackage(project, problem, steps, subject!, limit) : null;
+    }
+
     case "removed-part": {
       const { name, limit, pythonBelow } = REMOVED_PARTS[subject!];
       return limitPackage(project, problem, steps, name, limit, pythonBelow);

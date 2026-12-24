@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "asks-install" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
@@ -322,6 +322,17 @@ const RULES: Rule[] = [
       title: "The project was written for an old Keras",
       cause: "The code uses parts of Keras from the time of TensorFlow 1. The Keras that pip installs today no longer has them.",
       fix: "Create the environment with Python 3.7, and install a TensorFlow before 2 in it.",
+    }),
+  },
+  {
+    // The package itself says which of its versions still has the part.
+    pattern: /No module named '(\w+)\..*\bpin ['"`]?\1<\d/,
+    kind: "guide",
+    name: "asks-limit",
+    explain: (m) => ({
+      title: `The installed ${m[1]} is too new for this project`,
+      cause: `The code uses a part of ${m[1]} that newer versions no longer have. The error says so itself.`,
+      fix: `Limit ${m[1]} to the version that the error names.`,
     }),
   },
   {

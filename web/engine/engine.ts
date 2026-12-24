@@ -8,7 +8,7 @@ import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type
 import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
+import { keepsRuns, forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
@@ -209,7 +209,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       if (!nextSteps) break;
       // A change that a reader of the guide would not notice cannot give another result.
       const unnoticed = Object.entries(next.files).every(([path, text]) => path === next.guidePath || text === project.files[path]) && JSON.stringify(nextSteps) === JSON.stringify(steps);
-      if (unnoticed) break;
+      if (unnoticed || !keepsRuns(steps, nextSteps)) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;
