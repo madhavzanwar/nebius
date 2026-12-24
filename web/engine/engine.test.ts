@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
 import { diffLines } from "@/lib/diff";
-import { afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
+import { bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
@@ -424,6 +424,27 @@ describe("fixing a guide", () => {
   it("upgrades pip before an install that stands in a sentence", () => {
     const fixed = fix("# Install\n\n**Using pip**:\n`pip install tiny-model[audio]` (or plain `pip install tiny-model`)\n", "pip install tiny-model[audio]", "    assert len(weights) == expected_node_count")!;
     expect(fixed.commands.filter((c) => / install /.test(c))).toEqual(["pip install --upgrade pip", "pip install tiny-model[audio]"]);
+  });
+
+  it("recommends a fix that only a missing GPU keeps from finishing, but not one that a crash stopped", () => {
+    const machines = [{ id: "a", python: "3.10", os: "x", gpu: null }, { id: "b", python: "3.12", os: "y", gpu: null }];
+    const plan = { id: "r", repo: "a/b", commit: "c", machines, steps: [{ id: "s1", name: "Run a.py" }] };
+    const best = (second: "untested" | "failed", title: string) => {
+      const status = ["failed", second] as const;
+      const events = status.flatMap((s, attempt) => [
+        { t: attempt, type: "attempt.started" as const, attempt },
+        ...machines.flatMap((m) => [
+          { t: attempt, type: "step.started" as const, attempt, machine: m.id, step: "s1" },
+          { t: attempt, type: "step.finished" as const, attempt, machine: m.id, step: "s1", status: s },
+        ]),
+      ]);
+      const seen = (kind: "guide" | "untested", t: string) => machines.map((m) => ({ machine: m.id, diagnosis: { kind, title: t, rule: "other" as const, cause: "", fix: "", text: "" } }));
+      return bestAttempt({ plan, events }, [seen("guide", "The guide never installs torch"), seen(second === "failed" ? "guide" : "untested", title)]);
+    };
+    expect(best("untested", "This step needs a GPU")).toBe(1);
+    expect(best("untested", "The test machine stopped working")).toBe(0);
+    expect(best("untested", "The test machine was too small")).toBe(0);
+    expect(best("failed", "The guide never installs numpy")).toBe(0);
   });
 
   it("brings Keras 2 back for code that Keras 3 broke", () => {

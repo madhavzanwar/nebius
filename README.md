@@ -68,7 +68,7 @@ The error of a command in a pipe, such as `python a.py | tee log`, counts as wel
    When the log shows that the project does not run on this Python version, and changing the pins cannot help or did not, the last resort is an environment with another Python. The guide then installs it with [uv](https://github.com/astral-sh/uv), which needs no change to the system. The version comes from evidence, in this order: a Python where the same steps worked, a version the project names (`tox.ini`, CI files, package data, README), the closest version that the error allows. uv offers Python 3.8 and newer.
    Code for TensorFlow 1 or for TensorFlow 2.3 and older gets Python 3.7 or 3.8 in the same way, together with the versions of protobuf and keras that fit. Python 3.7 needs a version of uv before 0.7.
 2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to five fixes.
-3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch.
+3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch. One exception: when the changes got past every problem and only something is left that the test machine lacks, such as a GPU, the patch is offered, and the report says that the last step is not tested.
 
 Only the README and dependency lists (`requirements*.txt`, `setup.py`, `setup.cfg`, `pyproject.toml`) can change, never the project's code. A missing package is added only if the project lists it, its setup file names it, or it is on a short list of well-known ones, because an unknown name on PyPI could be harmful.
 

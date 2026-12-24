@@ -29,9 +29,12 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
 
   const { attempts, best } = replay(plan, run.events);
   const fixed = report.changes.length > 0;
-  const title = fixed
+  const more = fixed && passCount(plan, attempts[best!]) > passCount(plan, attempts[0]);
+  const title = more
     ? `Working machines went from ${passCount(plan, attempts[0])} to ${passCount(plan, attempts[best!])} of ${plan.machines.length}`
-    : resultTitle(plan, attempts[0], "original");
+    : fixed
+      ? "The problems we found are fixed, but the test could not finish here"
+      : resultTitle(plan, attempts[0], "original");
   const unfinished = attempts.slice(1).some((a) => countStatus(plan, a, "untested") > 0);
   const machineList = (ids: string[]) =>
     ids.map((id) => machineName(plan.machines.find((m) => m.id === id)!)).join(" and ");
@@ -57,6 +60,11 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
           )}
         </RunHeader>
         <Comparison plan={plan} attempts={attempts} />
+        {fixed && !more && (
+          <p className="max-w-[80ch] text-muted">
+            The fixed guide got past every problem of the original. What stops it now is something our test machine lacks, so run the last step yourself before you rely on it.
+          </p>
+        )}
         {attempts.length > 1 && !fixed && (
           <p className="max-w-[80ch] text-muted">
             {unfinished

@@ -170,6 +170,7 @@ function emit(run: Run, event: Unstamped): void {
 /** Tests the guide, fixes what it can, and starts over on new machines until nothing more can be fixed. */
 async function testAndFix(run: Run, original: Project, first: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
+  const seen: MachineProblem[][] = [];
   const versions = [first];
   const outcomes = new Map<number, Outcome & { steps: GuideStep[] }>();
   const downloads = new Downloads();
@@ -181,6 +182,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
       const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, forMachine(steps, m), m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
+      seen.push(problems);
       if (attempt === MAX_FIXES || Date.now() - run.startedAt > MAX_RUN_MINUTES * 60_000) break;
 
       const works = MACHINES.find((m) => !problems.some((p) => p.machine === m.id));
@@ -205,7 +207,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
     await downloads.remove();
   }
 
-  const best = bestAttempt(run);
+  const best = bestAttempt(run, seen);
   run.report = {
     guidePath: original.guidePath,
     // Commands typed out from a picture are no fix by themselves.
@@ -263,11 +265,22 @@ export async function fixRound(
   return next;
 }
 
-/** The first attempt with the most working machines. One that breaks a machine that worked before never counts. */
-function bestAttempt(run: Run): number {
+/** What this test machine lacks. The guide got as far as it can here, unlike with a crash or a full disk, which may come at any time. */
+const LACKING = /^(This step needs a GPU|Could not reach |A download was refused|This machine does not have )/;
+
+/**
+ * The first attempt with the most working machines. One that breaks a machine that worked before never counts.
+ * When no attempt makes more machines work, the first one counts that has only things left which the machines lack.
+ */
+export function bestAttempt(run: Pick<Run, "plan" | "events">, problems: Pick<MachineProblem, "diagnosis" | "machine">[][]): number {
   const { attempts } = replay(run.plan, run.events);
   const works = attempts.map((a) => run.plan.machines.filter((m) => machineStatus(a, m.id) === "passed").map((m) => m.id));
-  return works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
+  const best = works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
+  if (best > 0 || !problems[0]?.some((p) => p.diagnosis.kind !== "untested")) return best;
+  const further = attempts.findIndex(
+    (_, i) => i > 0 && works[0].every((id) => works[i].includes(id)) && problems[i]?.length > 0 && problems[i].every((p) => p.diagnosis.kind === "untested" && LACKING.test(p.diagnosis.title)),
+  );
+  return Math.max(further, 0);
 }
 
 /** A demo or training command that we stopped before it was done */
