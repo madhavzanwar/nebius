@@ -33,9 +33,10 @@ const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
 const REPEAT_LIMIT = RUN_LIMIT * 5;
 
 /** Files that a README names as the place with its instructions, such as `See [INSTALL.md](docs/INSTALL.md)`. */
-export const linkedGuides = (readme: string, tree: string[]): string[] =>
-  [...new Set([...readme.matchAll(/\]\((?:\.\/)?([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => m[1]))]
-    .filter((f) => tree.includes(f) && /install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!))
+export const linkedGuides = (readme: string, tree: string[], from = ""): string[] =>
+  // A link that starts with / counts from the top of the project, and any other from the folder of the file with the link.
+  [...new Set([...readme.matchAll(/\]\(([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => (m[1].startsWith("/") ? path.posix.normalize(m[1].slice(1)) : path.posix.join(path.posix.dirname(from), m[1]))))]
+    .filter((f) => tree.includes(f) && f !== from && (/install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!) || /(^|\/)(manual|docs?|python[\w-]*)\/readme\.\w+$/i.test(f)))
     .slice(0, 5);
 
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
@@ -63,9 +64,18 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
     let guide = await show(guidePath);
     if (guide.length <= MAX_GUIDE && !readGuide(guide, repo, "HEAD"))
       // Some READMEs only point to the file with the instructions.
-      for (const other of linkedGuides(guide, tree)) {
+      for (const queue = linkedGuides(guide, tree), seen = new Set(queue); queue.length > 0; ) {
+        const other = queue.shift()!;
         const text = await show(other);
-        if (text.length > MAX_GUIDE || !readGuide(text, repo, "HEAD")) continue;
+        if (text.length > MAX_GUIDE) continue;
+        if (!readGuide(text, repo, "HEAD")) {
+          // The manual may be a list of links itself.
+          for (const next of linkedGuides(text, tree, other)) if (seen.size < 10 && !seen.has(next)) {
+            queue.push(next);
+            seen.add(next);
+          }
+          continue;
+        }
         [guidePath, guide] = [other, text];
         break;
       }
@@ -197,6 +207,9 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       });
       const nextSteps = next === project ? null : read(next.files[next.guidePath]);
       if (!nextSteps) break;
+      // A change that a reader of the guide would not notice cannot give another result.
+      const unnoticed = Object.entries(next.files).every(([path, text]) => path === next.guidePath || text === project.files[path]) && JSON.stringify(nextSteps) === JSON.stringify(steps);
+      if (unnoticed) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;

@@ -1,7 +1,7 @@
 import { posix as path } from "node:path";
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
-import { ENV_TOOL, type GuideStep, guidePython } from "./guide";
+import { ENV_TOOL, type GuideStep, guidePython, isRst } from "./guide";
 import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -64,7 +64,7 @@ const CONDA_NAMES: Record<string, string> = {
   pytorch: "torch", "msgpack-python": "msgpack", "matplotlib-base": "matplotlib", "py-opencv": "opencv-python", pytables: "tables", "py-xgboost": "xgboost",
 };
 const SYSTEM_PACKAGES: Record<string, string> = {
-  ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
+  ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev", "zlib.h": "zlib1g-dev", swig: "swig",
 };
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -103,7 +103,7 @@ function changeLines(guide: string, command: string, change: (prefix: string, li
 
 /** A code block in the markup the guide is written in. */
 export const codeBlock = (guide: string, commands: string[]): string[] =>
-  /^\.\. [\w-]+::/m.test(guide)
+  isRst(guide)
     ? [".. code-block:: bash", "", ...commands.map((c) => `  ${c}`), ""]
     : ["```bash", ...commands, "```", ""];
 
@@ -119,8 +119,11 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
     else index = lines.findIndex((l) => l.trim() === `>>> ${example.split("\n")[0]}`);
   } else index = findCommand(guide, command)?.index ?? -1;
   if (index < 0) return null;
-  while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
+  const indented = isRst(guide) ? /^( {2}|\t)/ : /^( {4}|\t)/;
+  while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && indented.test(lines[index]))) index--;
   if (index === 0 && !/^\s*(```|~~~)/.test(lines[0])) return null;
+  // In reStructuredText the block belongs to the paragraph or mark in front of it.
+  if (isRst(guide) && /::\s*[\w-]*\s*$/.test(lines[index - 2] ?? "")) for (index -= 2; index > 0 && lines[index - 1].trim(); index--);
   lines.splice(index, 0, sentence, "", ...codeBlock(guide, added));
   return lines.join("\n");
 }
@@ -406,6 +409,9 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const [name, extra] = subject!.split("[");
       const has = steps.some((s) => s.commands.some((c) => /\bpip3? install\b/.test(c) && c.replace(/['"]/g, "").split(/\s+/).some((w) => plainName(w.replace(/[[=<>~!].*/, "")) === plainName(name))));
       if (!(extra && has) && !isKnownPackage(name)) return null;
+      // The extras go into the install that the guide has.
+      const plain = extra && steps.flatMap((s) => s.commands).find((c) => new RegExp(`^pip3? install (-U )?${escape(name)}$`, "i").test(c));
+      if (plain) return inGuide(changeLines(guide, plain, (_, line) => [line.replace(new RegExp(`(install (?:-U )?)${escape(name)}`, "i"), (_m, start: string) => `${start}"${subject}"`)]), `Changed ${plain} to install ${subject}, which the program itself asks for.`);
       const added = addInstall(project, problem, steps, (pip) => `${pip} install ${extra ? `"${subject}"` : name}`);
       return added && { description: `Added pip install ${subject}, which the program itself asks for.`, files: added };
     }
@@ -483,6 +489,13 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "missing-module": {
       const module = subject!;
+      // pip builds a package away from the environment, where it cannot see what the guide installed before.
+      const isolated = problem.step.kind === "setup" && /\bpip3? install\b/.test(problem.command) && problem.log.some((l) => /Getting requirements to build|Preparing metadata/.test(l.text));
+      const before = steps.slice(0, steps.indexOf(problem.step)).flatMap((s) => s.commands);
+      if (isolated && !problem.command.includes("--no-build-isolation") && before.some((c) => new RegExp(`\\bpip3? install\\b.*\\b${escape(KNOWN_PACKAGES[module] ?? module)}\\b`).test(c))) {
+        const text = changeLines(guide, problem.command, (prefix, line) => [`${prefix}pip install setuptools wheel`, line.replace(/(\bpip3? install)\b/, "$1 --no-build-isolation")]);
+        return inGuide(text, `Let pip build the package inside the environment, where it finds ${module}.`);
+      }
       // A folder of the project itself is not something pip can install.
       if (project.tree.some((p) => p === `${module}.py` || p.startsWith(`${module}/`))) return null;
       // The project's own setup file may ask for it, for example only for its tests.
@@ -571,7 +584,7 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
         const mentioned = guide.split("\n").filter((line) => /\bdownload|\bdata ?set ?up|\bget ?data/i.test(line)).flatMap((line) => [...line.matchAll(/`((?:make|bash|sh|python3?) [\w./-]+|\.\/[\w./-]+\.sh)`/g)].map((m) => m[1]));
         const unused = [...new Set(mentioned)].filter((c) => !steps.some((s) => s.commands.includes(c)));
         if (unused.length !== 1) return null;
-        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
+        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused) ?? addBlockBeforeSentence(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
       }
       const places = project.tree.filter((p) => p.endsWith(`/${script}`));
       if (places.length !== 1 || project.tree.includes(script)) return null;

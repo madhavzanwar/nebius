@@ -83,6 +83,10 @@ describe("reading a guide", () => {
 
   it("finds the file with the instructions when the README only points to it", () => {
     expect(linkedGuides("See [here](./DEVELOPERS.md), [who](CONTRIBUTORS.md) and [b](docs/INSTALL.md#x).", ["DEVELOPERS.md", "CONTRIBUTORS.md"])).toEqual(["DEVELOPERS.md"]);
+    const tree = ["manual/README.md", "python_bindings/README.md", "java/README.md", "manual/install.md"];
+    expect(linkedGuides("All is [on this page](/manual/README.md).", tree)).toEqual(["manual/README.md"]);
+    expect(linkedGuides("[Python](/python_bindings/README.md), [Java](/java/README.md), [install](install.md), [up](../../../etc/install.md)", tree, "manual/README.md")).toEqual(["python_bindings/README.md", "manual/install.md"]);
+    expect(readGuide(block("mkdir data/DATASET_NAME\npython main.py --dataset DATASET_NAME"), "a/b", "c")).toBeNull();
   });
 
   it("follows indented commands and ignores a table of contents", () => {
@@ -465,7 +469,36 @@ describe("fixing a guide", () => {
     expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil[mcp]"))).toBeNull();
     expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil"))).toBeNull();
     expect(fix(`For data setup, run \`./getdata.sh\`.\n\n${block("python main.py")}`, "    assert os.path.exists(path)")).toContain("./getdata.sh\n\`\`\`\n\n");
+    expect(fix("Run it:\n\n+ `python main.py --size 2` trains it\n\nGet the data set up with `./getdata.sh`.", "    assert os.path.exists(path)")).toContain("Download the data first:\n\n```bash\n./getdata.sh");
+    // The guide's own install takes the extra. A line of its own would look like an optional one.
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("tiny[mcp]"))).not.toMatch(/pip install tiny\n/);
+    expect(fix(block("pip install tiny\npython a.py"), "      error: [Errno 2] No such file or directory: 'cmake'")).toContain("sudo apt-get install -y cmake");
+    expect(diagnose([{ level: "error", text: `      raw_output = subprocess.check_output([cuda_dir + "/bin/nvcc", "-V"])` }, { level: "error", text: "TypeError: unsupported operand" }], "3.12").title).toBe("This step needs a GPU");
+    expect(diagnose([{ level: "output", text: "x.py:3: UserWarning: Failed to initialize NumPy: No module named 'numpy'" }, { level: "error", text: "TypeError: missing dim_head" }], "3.12").text).toBe("TypeError: missing dim_head");
+    expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
     expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
+  it("lets pip build a package where it finds what the guide installed before", () => {
+    const guide = block("pip install torch\npip install fast-layers\npython a.py");
+    const steps = read(guide);
+    const log = ["  Getting requirements to build wheel: started", "      ModuleNotFoundError: No module named 'torch'"].map((text) => ({ level: "error" as const, text }));
+    const step = steps.find((s) => s.name === "Install fast-layers")!;
+    const problem = { diagnosis: diagnose(log, "3.12"), step, command: "pip install fast-layers", log };
+    expect(proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [] }, problem, steps)!.files["README.md"]).toContain("pip install torch\npip install setuptools wheel\npip install --no-build-isolation fast-layers\n");
+  });
+
+  it("reads and fixes the plain blocks of reStructuredText", () => {
+    const guide = "Tiny\n====\n\nInstall it with pip::\n\n  pip install tiny-model\n\nThen::\n\n  python a.py\n\nDone.\n";
+    const steps = read(guide);
+    expect(steps.slice(2).map((s) => s.commands.at(-1))).toEqual(["pip install tiny-model", "python a.py"]);
+    const alone = "Run it\nlike this::\n\n  python a.py\n";
+    const log = [{ level: "error" as const, text: "ModuleNotFoundError: No module named 'numpy'" }];
+    const problem = { diagnosis: diagnose(log, "3.12"), step: read(alone).at(-1)!, command: "python a.py", log };
+    const fixed = proposeFix({ guidePath: "README.rst", files: { "README.rst": alone }, tree: [] }, problem, read(alone))!.files["README.rst"];
+    expect(fixed).toBe(`Install the packages it needs first:\n\n.. code-block:: bash\n\n  pip install numpy\n\n${alone}`);
+    expect(read(fixed).slice(2).map((s) => s.commands.at(-1))).toEqual(["pip install numpy", "python a.py"]);
+    expect(read("Use `std::vector`:\n\n    $ python a.py\n").at(-1)!.commands).toEqual(["python a.py"]);
   });
 
   it("recommends a fix that only a missing GPU keeps from finishing, but not one that a crash stopped", () => {

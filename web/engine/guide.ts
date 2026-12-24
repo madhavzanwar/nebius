@@ -57,6 +57,8 @@ const ON_CPU = /(^|\s)(CUDA_VISIBLE_DEVICES=(-1|""|'')?\s|(--?|\+)?(device|accel
 const OTHER_SYSTEM = /^\s*(\$\s+)?(sudo\s+)?(brew|pacman|yum|dnf|zypper|apk|choco|scoop|winget|port)\s/;
 /** `FLAGS="--size 64"` alone sets a variable for the commands after it. */
 const ASSIGNMENT = /^[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S*)$/;
+/** `mkdir data/DATASET_NAME`: a word that stands for one of the reader's own */
+const FILL_IN = /(?:^|[\s/=])[A-Z]+(?:_[A-Z]+)*_(?:NAME|DIR|PATH|FILE|FOLDER)(?=[\s/]|$)/;
 /** Variables that are there without anyone setting them */
 const SYSTEM_VARIABLE = /^(HOME|PWD|USER|PATH|SHELL|VIRTUAL_ENV|CONDA_\w+|PYTHONPATH|LD_LIBRARY_PATH|CUDA_\w+|TMPDIR|HOSTNAME)$/;
 /** Sends something to a web service, which is a way to use that service and not to set up the project. */
@@ -101,6 +103,7 @@ function joinExamples(commands: Command[]): Command[] {
 function classify(text: string): Kind {
   const t = text.replace(/^sudo\s+(-\S+\s+)*/, "").replace(/^([A-Z_]+=\S*\s+)+/, "");
   if (/^git clone\b/.test(t)) return "clone";
+  if (/^uv run\b/.test(t)) return "run";
   if (ASSIGNMENT.test(text)) return "install";
   if (/^cd\b/.test(t)) return "cd";
   if (/^(source|\.)\s|(^|\s)(-m venv|virtualenv|(conda|mamba) (env )?(create|activate)|uv venv)\b/.test(t)) return "env";
@@ -142,10 +145,15 @@ function shellCommands(text: string): string[] {
 /** `a && b` stops at the first failure, just like two steps do, so each part gets its own result. */
 const splitChain = (line: string): string[] => (/['"`(|;]/.test(line) ? [line] : line.split(/\s+&&\s+/));
 
+/** Markdown never ends a paragraph with two colons, and has other marks for its blocks. */
+export const isRst = (guide: string): boolean => /^\.\. [\w-]+::/m.test(guide) || (/^[^\n]*\S::[ \t]*\r?\n[ \t]*\r?\n[ \t]+\S/m.test(guide) && !/^```/m.test(guide));
+
 /** Rewrites the parts of reStructuredText that matter here, headings and code blocks, as Markdown. */
 function fromRst(text: string): string {
   const out: string[] = [];
   let code: { indent: number } | null = null;
+  /** How far the text around a block is indented itself, as in a list */
+  let base = 0;
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -156,7 +164,7 @@ function fromRst(text: string): string {
         continue;
       }
       if (code.indent < 0) code.indent = indent;
-      if (indent > 0 && indent >= code.indent) {
+      if (indent > base && indent >= code.indent) {
         out.push(line.slice(code.indent));
         continue;
       }
@@ -167,7 +175,13 @@ function fromRst(text: string): string {
     if (block) {
       out.push(`\`\`\`${block[1]}`);
       code = { indent: -1 };
-    } else if (line.trim() && /^([-=~^"*])\1{2,}\s*$/.test(lines[i + 1] ?? "")) {
+      base = Math.max(0, indent);
+    } else if (/[^:\s]\s*::\s*$/.test(line) && !/^\s*\.\./.test(line) && !lines[i + 1]?.trim()) {
+      // "Install it with pip::" and then the commands, further to the right
+      out.push(line, "", "```");
+      code = { indent: -1 };
+      base = Math.max(0, indent);
+    } else if (line.trim() && /^([-=~^"*.+#'])\1{2,}\s*$/.test(lines[i + 1] ?? "")) {
       out.push(`# ${line}`);
       i++;
     } else out.push(line);
@@ -209,7 +223,7 @@ function readSections(markdown: string): Section[] {
     indented = [];
   };
 
-  const source = (/^\.\. [\w-]+::/m.test(markdown) ? fromRst(markdown) : markdown)
+  const source = (isRst(markdown) ? fromRst(markdown) : markdown)
     // A block written in HTML
     .replace(/<pre[^<>]*>([\s\S]*?)<\/pre>/g, (_, body: string) => `\n\`\`\`\n${body.replace(/<\/?[a-z][^<>\n]*>/gi, "").replace(/^[ \t]*or[ \t]*$/gim, "# or")}\n\`\`\`\n`);
   for (const long of source.split(/\r?\n/)) {
@@ -368,7 +382,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   // The same goes for a variable that the guide never sets.
   const usesOpen = (text: string) =>
     !COMPOUND.test(text) && [...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)\b/g)].some(([, name]) => open.includes(name) || !(set.has(name) || SYSTEM_VARIABLE.test(name)));
-  const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || usesOpen(c.text) || ASKS_SERVER.test(c.text) || WINDOWS.test(c.text));
+  const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || FILL_IN.test(c.text.split("\n")[0]) || usesOpen(c.text) || ASKS_SERVER.test(c.text) || WINDOWS.test(c.text));
   // A command in the middle of a sentence only counts when the guide has no block that runs something.
   const inBlocks = sections.some((s) => joinExamples(s.commands).some((c) => c.kind === "run" && !c.inline && !c.excerpt && usable(c)));
   if (inBlocks) for (const s of sections) s.commands = s.commands.filter((c) => c.kind !== "run" || !c.inline);
@@ -515,7 +529,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
       commands: [
         "python3 -m venv ~/uv",
         "~/uv/bin/pip install uv",
-        'export PATH="$HOME/uv/bin:$PATH"',
+        'export PATH="$PATH:$HOME/uv/bin"',
         ...(isolated ? ['export UV_PROJECT_ENVIRONMENT="$VIRTUAL_ENV"'] : []),
         ...(published && all.some((c) => /^uv add\s/.test(c)) ? ["uv init --bare --name work"] : []),
       ],

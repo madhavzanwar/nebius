@@ -63,6 +63,15 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /subprocess\.\w+\(.*\bnvcc\b|CUDA_HOME environment variable is not set|No such file or directory: '[^']*nvcc'/,
+    kind: "untested",
+    explain: () => ({
+      title: "This step needs a GPU",
+      cause: "The package is built with NVIDIA's compiler nvcc, and this machine has no GPU and no CUDA tools.",
+      fix: "Test it on a GPU machine, and list CUDA as a requirement in the guide.",
+    }),
+  },
+  {
     pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPS?ConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
     kind: "untested",
     explain: (m) => ({
@@ -306,6 +315,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /No module named 'keras\.(?:utils\.generic_utils|engine\.topology)'/,
+    kind: "guide",
+    name: "tensorflow-1",
+    explain: () => ({
+      title: "The project was written for an old Keras",
+      cause: "The code uses parts of Keras from the time of TensorFlow 1. The Keras that pip installs today no longer has them.",
+      fix: "Create the environment with Python 3.7, and install a TensorFlow before 2 in it.",
+    }),
+  },
+  {
     pattern: /ModuleNotFoundError: No module named '(\w+)\.([\w.]+)'/,
     kind: "unknown",
     explain: (m) => ({
@@ -315,7 +334,8 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
+    // A warning about a missing module is not what stopped the program.
+    pattern: /^(?!.*\w*Warning: ).*(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
     kind: "guide",
     name: "missing-module",
     explain: (m) => ({
@@ -342,6 +362,16 @@ const RULES: Rule[] = [
       title: m[1] ? `A system library is missing (${m[1]})` : `${m[2]} could not be built`,
       cause: "pip found no ready-made package for this machine, so it tried to compile one and failed.",
       fix: "List the system packages to install first, or pin a version that has a ready-made package.",
+    }),
+  },
+  {
+    pattern: /\[Errno 2\] No such file or directory: '(cmake|swig|ffmpeg)'/,
+    kind: "guide",
+    name: "missing-program",
+    explain: (m) => ({
+      title: `The guide never installs ${m[1]}`,
+      cause: `A step uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
+      fix: `Add the step that installs ${m[1]}.`,
     }),
   },
   {
