@@ -64,7 +64,7 @@ export function Timeline({
       <div aria-hidden className="relative h-[18px] text-caption text-muted">
         {starts.map((t, i) =>
           Number.isFinite(t) ? (
-            <span key={i} className={clsx("absolute whitespace-nowrap max-sm:hidden", i === current && "text-ink")} style={{ left: at(t) }}>
+            <span key={i} className={clsx("absolute whitespace-nowrap max-sm:hidden", i === current && "text-ink")} style={t / total > 0.9 ? { right: 0 } : { left: at(t) }}>
               {attemptName(i)}
             </span>
           ) : null,
