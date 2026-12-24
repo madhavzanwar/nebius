@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
+import { emptyHanded, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
 import { diffLines } from "@/lib/diff";
 import { bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
@@ -479,6 +479,13 @@ describe("fixing a guide", () => {
     expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
     expect(diagnose([{ level: "error", text: "AttributeError: module 'tensorflow._api.v1.compat.v2' has no attribute '__internal__'" }], "3.7").rule).toBe("keras-too-new");
     expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
+  it("notices a script that fetched nothing, and an old gym", () => {
+    const lines = (...text: string[]) => text.map((t) => ({ level: "output" as const, text: t }));
+    expect(emptyHanded(lines("- Downloading", "unzip:  cannot find or open a.zip, a.zip.zip or a.zip.ZIP."))!.kind).toBe("untested");
+    expect(emptyHanded(lines("mv is fine", "done"))).toBeNull();
+    expect(fix(block("pip install gym\npython a.py"), "a.py", "AttributeError: 'CartPoleEnv' object has no attribute 'seed'")!.commands.join()).toContain("gym<0.26");
   });
 
   it("never lets a change drop what the guide runs", () => {

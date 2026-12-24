@@ -25,6 +25,8 @@ interface Rule {
   kind: FindingKind;
   /** Set when there may be an automatic fix */
   name?: RuleName;
+  /** What it is about, when the line itself does not name it */
+  subject?: string;
   explain: (m: RegExpMatchArray, python: string) => Omit<Diagnosis, "kind" | "text" | "rule" | "subject">;
 }
 
@@ -37,6 +39,8 @@ const PIP_NAMES: Record<string, string> = {
 /** Parts that a well-known package dropped: the first version without it, and the first Python that has no older version. */
 export const REMOVED_PARTS: Record<string, { name: string; limit: string; pythonBelow: string }> = {
   "torchvision.transforms.functional_tensor": { name: "torchvision", limit: "0.17", pythonBelow: "3.12" },
+  // gym, before its reset() took the seed
+  gym: { name: "gym", limit: "0.26", pythonBelow: "3.12" },
   "torch._six": { name: "torch", limit: "2.0", pythonBelow: "3.12" },
 };
 /** Old names for Python's own types, which NumPy removed in version 1.24 */
@@ -272,6 +276,17 @@ const RULES: Rule[] = [
       title: `The code does not match the installed ${(m[1] ?? m[2]).split(".")[0]}`,
       cause: "The code uses something that this version of the package does not have.",
       fix: `Pin the version of ${(m[1] ?? m[2]).split(".")[0]} that the project was written for.`,
+    }),
+  },
+  {
+    pattern: /AttributeError: '\w+Env' object has no attribute 'seed'/,
+    kind: "guide",
+    name: "removed-part",
+    subject: "gym",
+    explain: () => ({
+      title: "The code does not match the installed gym",
+      cause: "It uses env.seed(), which gym 0.26 removed. The guide does not limit the version.",
+      fix: "Install a gym version before 0.26.",
     }),
   },
   {
@@ -521,6 +536,19 @@ export function failedDownload(log: LogLine[]): Diagnosis | null {
   };
 }
 
+/** A script that fetches files with a silent wget goes on without them. Only its next commands show it. */
+export function emptyHanded(log: LogLine[]): Diagnosis | null {
+  const text = log.find((l) => l.level !== "command" && /^(?:mv|unzip|tar|gunzip): .*(?:cannot stat|cannot find or open|Cannot open)/.test(l.text))?.text.trim();
+  return text === undefined ? null : {
+    kind: "untested",
+    rule: "other",
+    title: "A script did not get the files it fetches",
+    cause: "It went on after a download failed and did not say why. The address may be gone, or this test machine could not reach it.",
+    fix: "Run the download by hand to see which one it is. The script should stop when a download fails.",
+    text,
+  };
+}
+
 const MAX_LINE = 500;
 
 export function diagnose(log: LogLine[], python: string): Diagnosis {
@@ -533,7 +561,7 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     const text = output.findLast((l) => rule.pattern.test(l));
     if (text === undefined) continue;
     const match = text.match(rule.pattern)!;
-    return { kind: rule.kind, rule: rule.name ?? "other", subject: match.slice(1).find(Boolean), ...rule.explain(match, python), python, text: text.trim() };
+    return { kind: rule.kind, rule: rule.name ?? "other", subject: rule.subject ?? match.slice(1).find(Boolean), ...rule.explain(match, python), python, text: text.trim() };
   }
   return {
     kind: "unknown",

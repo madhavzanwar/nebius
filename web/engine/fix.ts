@@ -53,7 +53,7 @@ export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|
 const KNOWN_PACKAGES: Record<string, string> = {
   cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
   ...Object.fromEntries(
-    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets tensorflow keras " +
+    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests six regex tiktoken transformers datasets tensorflow keras " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),

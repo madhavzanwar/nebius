@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, hiddenError, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, emptyHanded, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
 import { keepsRuns, forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
@@ -420,7 +420,7 @@ export async function testMachine(
           }
           const works = !failing && (outcome === "passed" || (outcome === "timeout" && step.kind === "run"));
           // A demo without its data, or one that only prints errors, shows nothing, even when it ends without an error code.
-          const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? hiddenError(log.slice(from), python)) : null;
+          const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? (/\.sh\b/.test(command) ? emptyHanded(log.slice(from)) : null) ?? hiddenError(log.slice(from), python)) : null;
           if (outcome === "passed" && !broken) continue;
           if (works && !broken) {
             write("success", `Still running without an error after ${limit / 60} minutes, not counting downloads, so it was stopped here.`);
