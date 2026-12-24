@@ -49,7 +49,7 @@ const MAX_RUN_COMMANDS = 2;
 const SHELL = /^(sh|bash|shell|console|zsh|shell-session|terminal|text)?$/i;
 const PYTHON = /^(py|python|python3)$/i;
 const PROGRAMS =
-  /^(sudo|git|cd|pip3?|python3?|conda|mamba|source|\.|export|mkdir|wget|curl|apt|apt-get|uv|uvx|poetry|make|pytest|tox|bash|sh|torchrun|accelerate|unzip|tar|cp|mv|virtualenv|cmake|rm|chmod|ln|\.\/\S+|[A-Z_]+=\S+)(\s|$)/;
+  /^(sudo|git|cd|pip3?|python3?|conda|mamba|source|\.|export|mkdir|wget|curl|apt|apt-get|uv|uvx|poetry|make|pytest|tox|bash|sh|torchrun|accelerate|unzip|tar|cp|mv|virtualenv|cmake|rm|chmod|ln|echo|printf|touch|ls|which|pwd|nvcc|nvidia-smi|deactivate|\.\/\S+|[A-Z_]+=\S+)(\s|$)/;
 const PLACEHOLDER = /<[^<>|\n]+>|\byour[_\s-]|\bYour[A-Z]|\bYOUR_|[Pp]ath[\/_ ]to|PATH_TO|very_long|\b(data|train|test|input|text|queries)\.txt\b|\bmodel\.bin\b|(^|\s)\.\.\.(\s|$)|(^|\n)\s*\.\.\.,/;
 /** A comment such as `# ...` leaves nothing for the reader to fill in. */
 const hasBlanks = (text: string) => PLACEHOLDER.test(text.replace("<<'END_OF_EXAMPLE'", "").replace(/(^|\s)#.*$/gm, ""));
@@ -65,6 +65,14 @@ const OTHER_SYSTEM = /^\s*(\$\s+)?(sudo\s+)?(brew|pacman|yum|dnf|zypper|apk|choc
 const ASSIGNMENT = /^[A-Za-z_]\w*=("[^"]*"|'[^']*'|\S*)$/;
 /** `mkdir data/DATASET_NAME`: a word that stands for one of the reader's own */
 const FILL_IN = /(?:^|[\s/=])[A-Z]+(?:_[A-Z]+)*_(?:NAME|DIR|PATH|FILE|FOLDER)(?=[\s/]|$)/;
+/**
+ * Commands that only look at the machine, such as `echo $PATH` or printing the version of PyTorch. They would
+ * work without the project, so they are no proof that it works. The test also stays at the commit it cloned.
+ */
+const ONLY_LOOKS =
+  /^(echo|printf|which|ls|pwd|nvcc|nvidia-smi|deactivate)\b(?![^\n]*[|>])|^\S+ (--version|-V)$|^python3? -c (["'])import (torch|tensorflow|tensorflow as tf|jax|sys|numpy)\b(?!.*\bimport\b.*\bimport\b)[^\n]*\2$|^git (checkout|switch|pull|fetch|status|log|config)\b|^pip3? install( --?[a-z-]+)*$|^export \w+ = /;
+/** `python main.py --data [your-folder]` or `[--fast]`: how to write the command, not one to type */
+const USAGE = /\s\[[A-Za-z-][\w. -]*\](\s|$)/;
 /** Variables that are there without anyone setting them */
 const SYSTEM_VARIABLE = /^(HOME|PWD|USER|PATH|SHELL|VIRTUAL_ENV|CONDA_\w+|PYTHONPATH|LD_LIBRARY_PATH|CUDA_\w+|TMPDIR|HOSTNAME)$/;
 /** Sends something to a web service, which is a way to use that service and not to set up the project. */
@@ -109,12 +117,13 @@ function joinExamples(commands: Command[]): Command[] {
 function classify(text: string): Kind {
   const t = text.replace(/^sudo\s+(-\S+\s+)*/, "").replace(/^([A-Z_]+=\S*\s+)+/, "");
   if (/^git clone\b/.test(t)) return "clone";
+  if (/^git\b/.test(t) || ENV_TOOL.test(t)) return "install";
   // With -c it only checks the install, and the real example comes after it.
   if (/^uv run\b(?!.*\s-c\s)/.test(t)) return "run";
   if (ASSIGNMENT.test(text)) return "install";
   if (/^cd\b/.test(t)) return "cd";
   if (/^(source|\.)\s|(^|\s)(-m venv|virtualenv|(conda|mamba) (env )?(create|activate)|uv venv)\b/.test(t)) return "env";
-  if (/\bpip3? install\b|^(apt|apt-get|conda|mamba|poetry|uv) |\bsetup\.py (install|develop)\b|^(make|cmake|mkdir|wget|curl|unzip|tar|cp|mv|rm|chmod|ln|export)\b/.test(t))
+  if (/\bpip3? install\b|^(apt|apt-get|conda|mamba|poetry|uv) |\bsetup\.py (install|develop)\b|^(make|cmake|mkdir|wget|curl|unzip|tar|cp|mv|rm|chmod|ln|export|echo|printf|touch)\b/.test(t))
     return "install";
   return "run";
 }
@@ -262,6 +271,8 @@ function readSections(markdown: string): Section[] {
       continue;
     }
     if (/^( {4}|\t)/.test(line)) {
+      // Inside a list, an "or" between two blocks is indented as well.
+      if (/^\s*(or|alternatively)\s*:?\s*$/i.test(line)) alternative = true;
       indented.push(line);
       continue;
     }
@@ -389,7 +400,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   // The same goes for a variable that the guide never sets.
   const usesOpen = (text: string) =>
     !COMPOUND.test(text) && [...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)\b/g)].some(([, name]) => open.includes(name) || !(set.has(name) || SYSTEM_VARIABLE.test(name)));
-  const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || FILL_IN.test(c.text.split("\n")[0]) || usesOpen(c.text) || ASKS_SERVER.test(c.text) || WINDOWS.test(c.text));
+  const usable = (c: Command) => c.kind === "clone" || !(hasBlanks(c.text) || FILL_IN.test(c.text.split("\n")[0]) || usesOpen(c.text) || ASKS_SERVER.test(c.text) || WINDOWS.test(c.text) || (!EXAMPLE.test(c.text) && (ONLY_LOOKS.test(c.text) || USAGE.test(c.text))));
   // A command in the middle of a sentence only counts when the guide has no block that runs something.
   const inBlocks = sections.some((s) => joinExamples(s.commands).some((c) => c.kind === "run" && !c.inline && !c.excerpt && usable(c) && !PREPARES.test(c.text)));
   if (inBlocks) for (const s of sections) s.commands = s.commands.filter((c) => c.kind !== "run" || !c.inline);
@@ -402,11 +413,11 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   for (let i = runIndex + 1; runSection && i < sections.length && [runSection, ...later].every((s) => runsIn(s).every((c) => PREPARES.test(c.text))); i++)
     if (runsIn(sections[i]).length > 0) later.push(sections[i]);
   // An install mentioned in passing after the first example comes too late for someone reading in order.
-  const installs = (s: Section, i: number) => s.commands.some((c) => c.kind === "install" && (!(c.inline || c.leads) || runIndex < 0 || i <= runIndex));
+  const installs = (s: Section, i: number) => s.commands.some((c) => c.kind === "install" && usable(c) && (!(c.inline || c.leads) || runIndex < 0 || i <= runIndex));
   const ownNames = [repo.split("/")[1], pypiName ?? ""].map(plainName).filter(Boolean);
   // Once the project is installed, its published package or its copy from GitHub is another way to get it.
   const installsOwn = (c: Command) => pipPackages(c.text).some((p) => ownNames.includes(plainName(p.replace(/[=<>~![].*/, ""))));
-  const fromGitHub = (c: Command) => ownNames.includes(plainName(c.text.match(/\bpip3? install\b.*?git\+[^\s'"@#]*\/([\w.-]+)/)?.[1].replace(/\.git$/, "") ?? ""));
+  const fromGitHub = (c: Command) => ownNames.includes(plainName(c.text.match(/\bpip3? install\b.*?(?:git\+[^\s'"@#]*\/|https:\/\/github\.com\/[^\s/]+\/)([\w.-]+)(?=\/archive\/|[^/]*$)/)?.[1].replace(/\.git$/, "") ?? ""));
   const isInstall = (s: Section, i: number) => s.commands.some((c) => c.kind === "clone") || installs(s, i);
   let installIndex = sections.findIndex(isInstall);
   let installSection: Section | undefined = sections[installIndex];
@@ -445,6 +456,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
   // "or `pip install x`" next to a full block is another way, not one more step.
   if (setup.some((c) => c.kind === "install" && !c.inline && !ENV_TOOL.test(c.text) && !/ (--upgrade|-U) pip$/.test(c.text))) setup = setup.filter((c) => !c.inline);
   if (setup.some((c) => /\bpip3? install\b/.test(c.text))) setup = setup.filter((c) => !/^(conda|mamba)\b/.test(c.text));
+  if (setup.some((c) => /\bpip3? install\b/.test(c.text) && installsOwn(c))) setup = setup.filter((c) => !/^(poetry|uv) add\b/.test(c.text));
 
   const isFirstWay = (c: Command, i: number, all: Command[]) =>
     all.findIndex((o) => o.text === c.text) === i &&
