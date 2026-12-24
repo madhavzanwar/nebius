@@ -426,6 +426,48 @@ describe("fixing a guide", () => {
     expect(fixed.commands.filter((c) => / install /.test(c))).toEqual(["pip install --upgrade pip", "pip install tiny-model[audio]"]);
   });
 
+  it("reads what the guides of new projects taught us", () => {
+    const commands = (guide: string) => read(guide).slice(2).map((s) => s.commands.join("; "));
+    // Conda comes first, and pip is in a section of its own.
+    expect(commands(`## Anaconda\n${block("conda config --add channels conda-forge\nconda install tiny-model")}\n## pip\n${block("pip install tiny-model")}\n## Use\n${block("python a.py")}`)).toEqual(["pip install tiny-model", "python a.py"]);
+    // The sentence that leads to a command names what that command needs.
+    expect(commands(`## Use\n${block('pip install "tiny-model[gui]"')}\n1. The API needs more. Install it with \`pip install -U "tiny-model[api]"\` and run\n${block("python -m tiny.api")}`)).toEqual(['pip install "tiny-model[gui]"', 'pip install -U "tiny-model[api]"', "python -m tiny.api"]);
+    expect(commands(block("curl -X POST --data 'ABC' https://api.example.com/\npip install tiny-model  # latest release, OR:\npip install git+https://github.com/acme/tiny-model\npython a.py"))).toEqual(["pip install tiny-model", "python a.py"]);
+    // Only the reader knows where the data is.
+    expect(readGuide(block("export DATA=/path/to/data\npython train.py --data $DATA"), "a/b", "c")).toBeNull();
+    expect(readGuide(block("python train.py --data $GLUE_DIR"), "a/b", "c")).toBeNull();
+    expect(commands(block("export OUT=out\npython train.py --out $OUT"))).toEqual(["export OUT=out; python train.py --out $OUT"]);
+  });
+
+  it("brings uv for guides that expect it", () => {
+    const steps = read(`${block("uv add tiny-model")}\n${block("import tiny\nprint(tiny.x)", "python")}`);
+    expect(steps.map((s) => s.name)).toEqual(["Start in an empty folder", "Create environment", "Install uv", "Install tiny-model", "Run the example code"]);
+    expect(steps[2].commands).toContain("uv init --bare --name work");
+    expect(read(block("pip install uv\nuv sync\nuv run a.py")).flatMap((s) => s.commands).join()).not.toContain("~/uv");
+    expect(read(block("uv sync\nuv run a.py"))[2].commands.join()).not.toContain("UV_PROJECT_ENVIRONMENT");
+  });
+
+  it("fixes what the errors of new projects say", () => {
+    const fix = (guide: string, text: string, more: Partial<Project> = {}) => {
+      const steps = read(guide);
+      const step = steps.at(-1)!;
+      const log = [{ level: "error" as const, text }];
+      return proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [], ...more }, { diagnosis: diagnose(log, "3.12"), step, command: step.commands.at(-1)!, log }, steps)?.files["README.md"] ?? null;
+    };
+    const missing = (name: string) => `ModuleNotFoundError: No module named '${name}'`;
+    const long = block("python train.py \\\n  --size 2 \\\n  --fast");
+    expect(fix(long, missing("numpy"))).toContain(`pip install numpy\n\`\`\`\n\n${long}`);
+    // The project's own list for conda knows the package. Nothing else would allow an unknown name.
+    expect(fix(block("python main.py"), missing("atari_py"))).toBeNull();
+    expect(fix(block("python main.py"), missing("atari_py"), { evidence: { "environment.yml": "name: x\ndependencies:\n  - pytorch\n  - pip:\n    - atari-py\n" } })).toContain("pip install atari-py");
+    const asks = (name: string) => `Tiny needs another package. Install with: pip install ${name}`;
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("tiny[mcp]"))).toContain('pip install "tiny[mcp]"');
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil[mcp]"))).toBeNull();
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil"))).toBeNull();
+    expect(fix(`For data setup, run \`./getdata.sh\`.\n\n${block("python main.py")}`, "    assert os.path.exists(path)")).toContain("./getdata.sh\n\`\`\`\n\n");
+    expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
   it("recommends a fix that only a missing GPU keeps from finishing, but not one that a crash stopped", () => {
     const machines = [{ id: "a", python: "3.10", os: "x", gpu: null }, { id: "b", python: "3.12", os: "y", gpu: null }];
     const plan = { id: "r", repo: "a/b", commit: "c", machines, steps: [{ id: "s1", name: "Run a.py" }] };

@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "asks-install" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
@@ -63,7 +63,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPSConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
+    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPS?ConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
     kind: "untested",
     explain: (m) => ({
       title: m[1] ? `Could not reach ${m[1]}` : "A download was refused",
@@ -355,6 +355,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /^\s*assert (?:os\.path|osp|path)\.(?:exists|isfile|isdir)\(([\w.]+)\)/,
+    kind: "guide",
+    name: "missing-file",
+    explain: () => ({
+      title: "A file that the code needs does not exist",
+      cause: "The code checks that a file is there before it goes on, and it is not. No step of the guide makes or downloads it.",
+      fix: "Add the step that gets the file.",
+    }),
+  },
+  {
     pattern: /ImportError: \S*\/site-packages\/(?:\S*\/)?_?([A-Za-z]\w*?)\.\S*\.so: undefined symbol/,
     kind: "guide",
     name: "old-pin",
@@ -382,6 +392,17 @@ const RULES: Rule[] = [
       title: `The guide never installs ${m[1]}`,
       cause: `The command uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
       fix: `Add the step that installs ${m[1]}.`,
+    }),
+  },
+  {
+    // The program knows what is missing and says how to get it.
+    pattern: /(?:requires?|needs?|missing|install)\b.*\bpip3? install (?:-U |--upgrade )?['"`]?(?!pip\b)([A-Za-z][\w.-]*(?:\[[\w,-]+\])?)/i,
+    kind: "guide",
+    name: "asks-install",
+    explain: (m) => ({
+      title: `The guide never installs ${m[1]}`,
+      cause: "The program stops and says that this package is missing. No step before this one installs it.",
+      fix: `Add pip install ${m[1]} to the guide.`,
     }),
   },
   {
