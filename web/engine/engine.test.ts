@@ -477,6 +477,7 @@ describe("fixing a guide", () => {
     expect(diagnose([{ level: "error", text: `      raw_output = subprocess.check_output([cuda_dir + "/bin/nvcc", "-V"])` }, { level: "error", text: "TypeError: unsupported operand" }], "3.12").title).toBe("This step needs a GPU");
     expect(diagnose([{ level: "output", text: "x.py:3: UserWarning: Failed to initialize NumPy: No module named 'numpy'" }, { level: "error", text: "TypeError: missing dim_head" }], "3.12").text).toBe("TypeError: missing dim_head");
     expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
+    expect(diagnose([{ level: "error", text: "AttributeError: module 'tensorflow._api.v1.compat.v2' has no attribute '__internal__'" }], "3.7").rule).toBe("keras-too-new");
     expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
   });
 

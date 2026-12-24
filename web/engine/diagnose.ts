@@ -191,7 +191,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /module 'tensorflow\.compat\.v2' has no attribute '__internal__'/,
+    pattern: /module 'tensorflow\.(?:_api\.v1\.)?compat\.v2' has no attribute '__internal__'/,
     kind: "guide",
     name: "keras-too-new",
     explain: () => ({

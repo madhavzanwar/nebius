@@ -50,9 +50,11 @@ An install without errors does not show that a project works. When a guide runs 
 
 ## Several ways to install, and examples that show only a part
 
-Many guides offer pip, conda and the source one after another. The checker follows the first way it can, like a reader would. When the README only points to another file with the instructions, that file is followed.
+Many guides offer pip, conda and the source one after another. The checker follows the first way it can, like a reader would. When the README only points to another file with the instructions, that file is followed, also when it is a manual that points further.
 
-An example that uses names it never makes, or files that only the reader has, cannot run as it is. It is left out, and the guide is not blamed for it. A picture or text file that the example opens is taken from the project when it is there, and the log says so.
+Guides that use [uv](https://github.com/astral-sh/uv) expect it to be there, so the checker installs it first, in a place of its own, and the log says so.
+
+An example that uses names it never makes, or files that only the reader has, cannot run as it is. It is left out, and the guide is not blamed for it. The same goes for commands with `/path/to/data`, with a variable that the guide never sets, or with a name such as `DATASET_NAME`. A picture or text file that the example opens is taken from the project when it is there, and the log says so.
 
 ## Errors that a program hides
 
@@ -67,10 +69,11 @@ The error of a command in a pipe, such as `python a.py | tee log`, counts as wel
    When the code does not match an installed package, and another machine worked with an older version of it, the guide gets that version as its limit.
    When the log shows that the project does not run on this Python version, and changing the pins cannot help or did not, the last resort is an environment with another Python. The guide then installs it with [uv](https://github.com/astral-sh/uv), which needs no change to the system. The version comes from evidence, in this order: a Python where the same steps worked, a version the project names (`tox.ini`, CI files, package data, README), the closest version that the error allows. uv offers Python 3.8 and newer.
    Code for TensorFlow 1 or for TensorFlow 2.3 and older gets Python 3.7 or 3.8 in the same way, together with the versions of protobuf and keras that fit. Python 3.7 needs a version of uv before 0.7.
-2. The changed guide is read again from the start and followed on new machines. A new problem starts another round, up to five fixes.
+   A package that needs another one while it is built, such as PyTorch, is built inside the environment. When a program says which package or version it wants, the guide gets it, but only if it is a well-known one, an extra of something the guide installs, or a limit for a package that is there already.
+2. The changed guide is read again from the start and followed on new machines. A change after which the guide no longer runs one of its own steps is thrown away, because a guide without its last step would seem to work. A new problem starts another round, up to five fixes.
 3. The report recommends the attempt with the most working machines. If a fix breaks a machine that worked before, or helps none, there is no patch. One exception: when the changes got past every problem and only something is left that the test machine lacks, such as a GPU, the patch is offered, and the report says that the last step is not tested.
 
-Only the README and dependency lists (`requirements*.txt`, `setup.py`, `setup.cfg`, `pyproject.toml`) can change, never the project's code. A missing package is added only if the project lists it, its setup file names it, or it is on a short list of well-known ones, because an unknown name on PyPI could be harmful.
+Only the README and dependency lists (`requirements*.txt`, `setup.py`, `setup.cfg`, `pyproject.toml`) can change, never the project's code. A missing package is added only if the project lists it, its setup file or `environment.yml` names it, or it is on a short list of well-known ones, because an unknown name on PyPI could be harmful.
 
 ## What Nemotron does with pictures
 
