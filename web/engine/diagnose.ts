@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
@@ -25,6 +25,8 @@ interface Rule {
   kind: FindingKind;
   /** Set when there may be an automatic fix */
   name?: RuleName;
+  /** What it is about, when the line itself does not name it */
+  subject?: string;
   explain: (m: RegExpMatchArray, python: string) => Omit<Diagnosis, "kind" | "text" | "rule" | "subject">;
 }
 
@@ -37,6 +39,8 @@ const PIP_NAMES: Record<string, string> = {
 /** Parts that a well-known package dropped: the first version without it, and the first Python that has no older version. */
 export const REMOVED_PARTS: Record<string, { name: string; limit: string; pythonBelow: string }> = {
   "torchvision.transforms.functional_tensor": { name: "torchvision", limit: "0.17", pythonBelow: "3.12" },
+  // gym, before its reset() took the seed
+  gym: { name: "gym", limit: "0.26", pythonBelow: "3.12" },
   "torch._six": { name: "torch", limit: "2.0", pythonBelow: "3.12" },
 };
 /** Old names for Python's own types, which NumPy removed in version 1.24 */
@@ -63,7 +67,16 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPSConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
+    pattern: /subprocess\.\w+\(.*\bnvcc\b|CUDA_HOME environment variable is not set|No such file or directory: '[^']*nvcc'/,
+    kind: "untested",
+    explain: () => ({
+      title: "This step needs a GPU",
+      cause: "The package is built with NVIDIA's compiler nvcc, and this machine has no GPU and no CUDA tools.",
+      fix: "Test it on a GPU machine, and list CUDA as a requirement in the guide.",
+    }),
+  },
+  {
+    pattern: /(?:Could not resolve host:?|Failed to resolve|unable to resolve host address|HTTPS?ConnectionPool\(host=|error sending request for url \(https?:\/\/)\s*['"‘]?([\w.-]+)|Temporary failure in name resolution|Name or service not known|CERTIFICATE_VERIFY_FAILED|\b(?:HTTP Error|HTTPError:|error:|HTTP status (?:client|server) error) \(?(?:403|429|5\d\d)\b/i,
     kind: "untested",
     explain: (m) => ({
       title: m[1] ? `Could not reach ${m[1]}` : "A download was refused",
@@ -182,7 +195,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /module 'tensorflow\.compat\.v2' has no attribute '__internal__'/,
+    pattern: /module 'tensorflow\.(?:_api\.v1\.)?compat\.v2' has no attribute '__internal__'/,
     kind: "guide",
     name: "keras-too-new",
     explain: () => ({
@@ -266,6 +279,17 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /AttributeError: '\w+Env' object has no attribute 'seed'/,
+    kind: "guide",
+    name: "removed-part",
+    subject: "gym",
+    explain: () => ({
+      title: "The code does not match the installed gym",
+      cause: "It uses env.seed(), which gym 0.26 removed. The guide does not limit the version.",
+      fix: "Install a gym version before 0.26.",
+    }),
+  },
+  {
     pattern: new RegExp(`No module named '(${Object.keys(REMOVED_PARTS).join("|").replaceAll(".", "\\.")})'`),
     kind: "guide",
     name: "removed-part",
@@ -306,6 +330,27 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /No module named 'keras\.(?:utils\.generic_utils|engine\.topology)'/,
+    kind: "guide",
+    name: "tensorflow-1",
+    explain: () => ({
+      title: "The project was written for an old Keras",
+      cause: "The code uses parts of Keras from the time of TensorFlow 1. The Keras that pip installs today no longer has them.",
+      fix: "Create the environment with Python 3.7, and install a TensorFlow before 2 in it.",
+    }),
+  },
+  {
+    // The package itself says which of its versions still has the part.
+    pattern: /No module named '(\w+)\..*\bpin ['"`]?\1<\d/,
+    kind: "guide",
+    name: "asks-limit",
+    explain: (m) => ({
+      title: `The installed ${m[1]} is too new for this project`,
+      cause: `The code uses a part of ${m[1]} that newer versions no longer have. The error says so itself.`,
+      fix: `Limit ${m[1]} to the version that the error names.`,
+    }),
+  },
+  {
     pattern: /ModuleNotFoundError: No module named '(\w+)\.([\w.]+)'/,
     kind: "unknown",
     explain: (m) => ({
@@ -315,7 +360,8 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
+    // A warning about a missing module is not what stopped the program.
+    pattern: /^(?!.*\w*Warning: ).*(?:ModuleNotFoundError: No module named|: No module named) '?([\w]+)/,
     kind: "guide",
     name: "missing-module",
     explain: (m) => ({
@@ -345,6 +391,16 @@ const RULES: Rule[] = [
     }),
   },
   {
+    pattern: /\[Errno 2\] No such file or directory: '(cmake|swig|ffmpeg)'/,
+    kind: "guide",
+    name: "missing-program",
+    explain: (m) => ({
+      title: `The guide never installs ${m[1]}`,
+      cause: `A step uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
+      fix: `Add the step that installs ${m[1]}.`,
+    }),
+  },
+  {
     pattern: /can't open file '([^']+)'|(?:cd|bash|cat|source): ([^:]+): No such file or directory|FileNotFoundError:.*?'([^']+)'/,
     kind: "guide",
     name: "missing-file",
@@ -352,6 +408,16 @@ const RULES: Rule[] = [
       title: `${(m[1] ?? m[2] ?? m[3]).split("/").filter(Boolean).pop()} does not exist`,
       cause: "The command uses a file or folder that is not there at this point in the guide.",
       fix: "Correct the path, or add the step that creates the file.",
+    }),
+  },
+  {
+    pattern: /^\s*assert (?:os\.path|osp|path)\.(?:exists|isfile|isdir)\(([\w.]+)\)/,
+    kind: "guide",
+    name: "missing-file",
+    explain: () => ({
+      title: "A file that the code needs does not exist",
+      cause: "The code checks that a file is there before it goes on, and it is not. No step of the guide makes or downloads it.",
+      fix: "Add the step that gets the file.",
     }),
   },
   {
@@ -382,6 +448,17 @@ const RULES: Rule[] = [
       title: `The guide never installs ${m[1]}`,
       cause: `The command uses ${m[1]}, which a fresh Ubuntu machine does not have.`,
       fix: `Add the step that installs ${m[1]}.`,
+    }),
+  },
+  {
+    // The program knows what is missing and says how to get it.
+    pattern: /(?:requires?|needs?|missing|install)\b.*\bpip3? install (?:-U |--upgrade )?['"`]?(?!pip\b)([A-Za-z][\w.-]*(?:\[[\w,-]+\])?)/i,
+    kind: "guide",
+    name: "asks-install",
+    explain: (m) => ({
+      title: `The guide never installs ${m[1]}`,
+      cause: "The program stops and says that this package is missing. No step before this one installs it.",
+      fix: `Add pip install ${m[1]} to the guide.`,
     }),
   },
   {
@@ -459,6 +536,19 @@ export function failedDownload(log: LogLine[]): Diagnosis | null {
   };
 }
 
+/** A script that fetches files with a silent wget goes on without them. Only its next commands show it. */
+export function emptyHanded(log: LogLine[]): Diagnosis | null {
+  const text = log.find((l) => l.level !== "command" && /^(?:mv|unzip|tar|gunzip): .*(?:cannot stat|cannot find or open|Cannot open)/.test(l.text))?.text.trim();
+  return text === undefined ? null : {
+    kind: "untested",
+    rule: "other",
+    title: "A script did not get the files it fetches",
+    cause: "It went on after a download failed and did not say why. The address may be gone, or this test machine could not reach it.",
+    fix: "Run the download by hand to see which one it is. The script should stop when a download fails.",
+    text,
+  };
+}
+
 const MAX_LINE = 500;
 
 export function diagnose(log: LogLine[], python: string): Diagnosis {
@@ -471,7 +561,7 @@ export function diagnose(log: LogLine[], python: string): Diagnosis {
     const text = output.findLast((l) => rule.pattern.test(l));
     if (text === undefined) continue;
     const match = text.match(rule.pattern)!;
-    return { kind: rule.kind, rule: rule.name ?? "other", subject: match.slice(1).find(Boolean), ...rule.explain(match, python), python, text: text.trim() };
+    return { kind: rule.kind, rule: rule.name ?? "other", subject: rule.subject ?? match.slice(1).find(Boolean), ...rule.explain(match, python), python, text: text.trim() };
   }
   return {
     kind: "unknown",

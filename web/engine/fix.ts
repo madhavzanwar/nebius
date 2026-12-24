@@ -1,7 +1,7 @@
 import { posix as path } from "node:path";
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
-import { ENV_TOOL, type GuideStep, guidePython } from "./guide";
+import { ENV_TOOL, type GuideStep, guidePython, isRst } from "./guide";
 import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -53,7 +53,7 @@ export const DEPENDENCY_FILE = /^(requirements[\w.-]*\.txt|setup\.py|setup\.cfg|
 const KNOWN_PACKAGES: Record<string, string> = {
   cv2: "opencv-python-headless", PIL: "pillow", sklearn: "scikit-learn", skimage: "scikit-image", yaml: "pyyaml", bs4: "beautifulsoup4",
   ...Object.fromEntries(
-    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests regex tiktoken transformers datasets " +
+    ("numpy scipy pandas xgboost lightgbm catboost nltk spacy gensim parameterized torchtext matplotlib seaborn torch torchvision torchaudio tqdm requests six regex tiktoken transformers datasets tensorflow keras " +
       "accelerate diffusers safetensors sentencepiece tokenizers einops wandb tensorboard pytest gym gymnasium h5py numba " +
       "networkx jinja2 click rich packaging protobuf psutil timm omegaconf huggingface_hub setuptools wheel virtualenv uv cython").split(" ").map((n) => [n, n]),
   ),
@@ -64,16 +64,26 @@ const CONDA_NAMES: Record<string, string> = {
   pytorch: "torch", "msgpack-python": "msgpack", "matplotlib-base": "matplotlib", "py-opencv": "opencv-python", pytables: "tables", "py-xgboost": "xgboost",
 };
 const SYSTEM_PACKAGES: Record<string, string> = {
-  ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev",
+  ffmpeg: "ffmpeg", cmake: "cmake", sox: "sox", "portaudio.h": "portaudio19-dev", "sndfile.h": "libsndfile1-dev", "ffi.h": "libffi-dev", "zlib.h": "zlib1g-dev", swig: "swig",
 };
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The line of the guide that holds exactly this command, alone or joined to others with &&. */
-function findCommand(guide: string, command: string): { index: number; prefix: string } | null {
+function findCommand(guide: string, command: string): { index: number; count: number; prefix: string } | null {
   const pattern = new RegExp(`^(\\s*(?:\\$\\s+)?)(?:[^#]*\\s&&\\s+)?${escape(command).replace(/ +/g, "\\s+")}\\s*(?:&&\\s.*|#.*)?$`);
-  const index = guide.split("\n").findIndex((line) => pattern.test(line));
-  return index < 0 ? null : { index, prefix: guide.split("\n")[index].match(pattern)![1] };
+  const lines = guide.split("\n");
+  const index = lines.findIndex((line) => pattern.test(line));
+  if (index >= 0) return { index, count: 1, prefix: lines[index].match(pattern)![1] };
+  // The guide may split it over several lines, each with a \ at the end.
+  for (let i = 0; i < lines.length; i++) {
+    if (!/\\\s*$/.test(lines[i]) || /\\\s*$/.test(lines[i - 1] ?? "")) continue;
+    let end = i;
+    while (end < lines.length - 1 && /\\\s*$/.test(lines[end])) end++;
+    const whole = lines.slice(i, end + 1).map((l, k) => (k > 0 ? l.trimStart() : l).replace(/\s*\\\s*$/, "")).join(" ");
+    if (pattern.test(whole)) return { index: i, count: end - i + 1, prefix: whole.match(pattern)![1] };
+  }
+  return null;
 }
 
 function changeLines(guide: string, command: string, change: (prefix: string, line: string) => string[]): string | null {
@@ -87,13 +97,13 @@ function changeLines(guide: string, command: string, change: (prefix: string, li
   }
   const at = findCommand(guide, command);
   if (!at) return null;
-  lines.splice(at.index, 1, ...change(at.prefix, lines[at.index]));
+  lines.splice(at.index, at.count, ...change(at.prefix, lines.slice(at.index, at.index + at.count).join("\n")));
   return lines.join("\n");
 }
 
 /** A code block in the markup the guide is written in. */
 export const codeBlock = (guide: string, commands: string[]): string[] =>
-  /^\.\. [\w-]+::/m.test(guide)
+  isRst(guide)
     ? [".. code-block:: bash", "", ...commands.map((c) => `  ${c}`), ""]
     : ["```bash", ...commands, "```", ""];
 
@@ -109,8 +119,11 @@ function addBlockBefore(guide: string, command: string, sentence: string, added:
     else index = lines.findIndex((l) => l.trim() === `>>> ${example.split("\n")[0]}`);
   } else index = findCommand(guide, command)?.index ?? -1;
   if (index < 0) return null;
-  while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && /^( {4}|\t)/.test(lines[index]))) index--;
+  const indented = isRst(guide) ? /^( {2}|\t)/ : /^( {4}|\t)/;
+  while (index > 0 && !/^\s*(```|~~~)/.test(lines[index]) && !(lines[index - 1].trim() === "" && indented.test(lines[index]))) index--;
   if (index === 0 && !/^\s*(```|~~~)/.test(lines[0])) return null;
+  // In reStructuredText the block belongs to the paragraph or mark in front of it.
+  if (isRst(guide) && /::\s*[\w-]*\s*$/.test(lines[index - 2] ?? "")) for (index -= 2; index > 0 && lines[index - 1].trim(); index--);
   lines.splice(index, 0, sentence, "", ...codeBlock(guide, added));
   return lines.join("\n");
 }
@@ -190,6 +203,12 @@ function loosenPin(files: Files, name: string, version: string, python: string):
       : text,
   );
 }
+
+/** The packages in the project's own environment.yml, with the names that pip knows. */
+const condaList = ({ evidence = {} }: Project): string[] =>
+  Object.entries(evidence)
+    .filter(([p]) => /^environment\.ya?ml$/.test(p))
+    .flatMap(([, text]) => [...text.matchAll(/^\s*-\s+([A-Za-z][\w.-]*)(?=\s*(?:[=<>~!#]|\r?$))/gm)].map((m) => CONDA_NAMES[m[1].toLowerCase()] ?? m[1]));
 
 const plainName = (name: string) => name.toLowerCase().replaceAll("_", "-");
 
@@ -385,6 +404,23 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return added && { description: "Upgraded pip first. The one in a new environment is too old for these packages.", files: added };
     }
 
+    case "asks-install": {
+      // Only extras of something that the guide installs already. Any other name could be harmful.
+      const [name, extra] = subject!.split("[");
+      const has = steps.some((s) => s.commands.some((c) => /\bpip3? install\b/.test(c) && c.replace(/['"]/g, "").split(/\s+/).some((w) => plainName(w.replace(/[[=<>~!].*/, "")) === plainName(name))));
+      if (!(extra && has) && !isKnownPackage(name)) return null;
+      // The extras go into the install that the guide has.
+      const plain = extra && steps.flatMap((s) => s.commands).find((c) => new RegExp(`^pip3? install (-U )?${escape(name)}$`, "i").test(c));
+      if (plain) return inGuide(changeLines(guide, plain, (_, line) => [line.replace(new RegExp(`(install (?:-U )?)${escape(name)}`, "i"), (_m, start: string) => `${start}"${subject}"`)]), `Changed ${plain} to install ${subject}, which the program itself asks for.`);
+      const added = addInstall(project, problem, steps, (pip) => `${pip} install ${extra ? `"${subject}"` : name}`);
+      return added && { description: `Added pip install ${subject}, which the program itself asks for.`, files: added };
+    }
+
+    case "asks-limit": {
+      const limit = problem.diagnosis.text.match(new RegExp(`\\bpin ['"\`]?${escape(subject!)}<(\\d[\\d.]*\\d|\\d)`))?.[1];
+      return limit ? limitPackage(project, problem, steps, subject!, limit) : null;
+    }
+
     case "removed-part": {
       const { name, limit, pythonBelow } = REMOVED_PARTS[subject!];
       return limitPackage(project, problem, steps, name, limit, pythonBelow);
@@ -458,11 +494,18 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
 
     case "missing-module": {
       const module = subject!;
+      // pip builds a package away from the environment, where it cannot see what the guide installed before.
+      const isolated = problem.step.kind === "setup" && /\bpip3? install\b/.test(problem.command) && problem.log.some((l) => /Getting requirements to build|Preparing metadata/.test(l.text));
+      const before = steps.slice(0, steps.indexOf(problem.step)).flatMap((s) => s.commands);
+      if (isolated && !problem.command.includes("--no-build-isolation") && before.some((c) => new RegExp(`\\bpip3? install\\b.*\\b${escape(KNOWN_PACKAGES[module] ?? module)}\\b`).test(c))) {
+        const text = changeLines(guide, problem.command, (prefix, line) => [`${prefix}pip install setuptools wheel`, line.replace(/(\bpip3? install)\b/, "$1 --no-build-isolation")]);
+        return inGuide(text, `Let pip build the package inside the environment, where it finds ${module}.`);
+      }
       // A folder of the project itself is not something pip can install.
       if (project.tree.some((p) => p === `${module}.py` || p.startsWith(`${module}/`))) return null;
       // The project's own setup file may ask for it, for example only for its tests.
       const named = /^[\w-]+$/.test(module) && ["setup.py", "setup.cfg", "pyproject.toml"].some((f) => new RegExp(`(["'])${escape(module)}(\\[[\\w, -]+\\])?\\s*([=<>~!][^"']*)?\\1\\s*[,\\]]`).test(files[f] ?? ""));
-      const name = KNOWN_PACKAGES[module] ?? (named ? module : undefined);
+      const name = KNOWN_PACKAGES[module] ?? (named ? module : condaList(project).find((p) => plainName(p) === plainName(module)));
       const list = listed(files, name ?? module);
       const used = steps.flatMap((s) => s.commands).some((c) => list && c.includes(list));
       if (list && !used) {
@@ -543,10 +586,10 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       const script = problem.command.match(/^python3?\s+(?:\.\/)?([\w-]+\.py)\b/)?.[1];
       if (!script || !subject!.endsWith(script)) {
         // The guide may name the command that gets the data, but only in a sentence far from this step.
-        const mentioned = guide.split("\n").filter((line) => /\bdownload/i.test(line)).flatMap((line) => [...line.matchAll(/`((?:make|bash|sh|python3?) [\w./-]+)`/g)].map((m) => m[1]));
+        const mentioned = guide.split("\n").filter((line) => /\bdownload|\bdata ?set ?up|\bget ?data/i.test(line)).flatMap((line) => [...line.matchAll(/`((?:make|bash|sh|python3?) [\w./-]+|\.\/[\w./-]+\.sh)`/g)].map((m) => m[1]));
         const unused = [...new Set(mentioned)].filter((c) => !steps.some((s) => s.commands.includes(c)));
         if (unused.length !== 1) return null;
-        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
+        return inGuide(addBlockBefore(guide, problem.command, "Download the data first:", unused) ?? addBlockBeforeSentence(guide, problem.command, "Download the data first:", unused), `Added the step ${unused[0]}, which the guide only mentions in a sentence.`);
       }
       const places = project.tree.filter((p) => p.endsWith(`/${script}`));
       if (places.length !== 1 || project.tree.includes(script)) return null;

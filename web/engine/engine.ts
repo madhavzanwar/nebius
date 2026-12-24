@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type LogLevel, type LogLine, machineStatus, replay, type RunEvent, type StepStatus } from "@/lib/run";
-import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, hiddenError, isErrorLine } from "./diagnose";
+import { type Diagnosis, diagnose, diagnoseTimeout, failedTests, showsFailedTest, failedDownload, emptyHanded, hiddenError, isErrorLine } from "./diagnose";
 import { Findings } from "./findings";
 import { DEPENDENCY_FILE, installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
+import { keepsRuns, forMachine, type GuideStep, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
 import { checkMachines, Container, Downloads, EngineError, MACHINES, type TestMachine } from "./machine";
 import { type Advice, askNemotron, nemotronEnabled } from "./nemotron";
 import { comparePictures, findPictures, MAX_BYTES, type Outcome, pictureType, typeOutPictures } from "./pictures";
@@ -33,9 +33,10 @@ const RUN_LIMIT = Number(process.env.RUN_STEP_SECONDS) || 180;
 const REPEAT_LIMIT = RUN_LIMIT * 5;
 
 /** Files that a README names as the place with its instructions, such as `See [INSTALL.md](docs/INSTALL.md)`. */
-export const linkedGuides = (readme: string, tree: string[]): string[] =>
-  [...new Set([...readme.matchAll(/\]\((?:\.\/)?([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => m[1]))]
-    .filter((f) => tree.includes(f) && /install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!))
+export const linkedGuides = (readme: string, tree: string[], from = ""): string[] =>
+  // A link that starts with / counts from the top of the project, and any other from the folder of the file with the link.
+  [...new Set([...readme.matchAll(/\]\(([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => (m[1].startsWith("/") ? path.posix.normalize(m[1].slice(1)) : path.posix.join(path.posix.dirname(from), m[1]))))]
+    .filter((f) => tree.includes(f) && f !== from && (/install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!) || /(^|\/)(manual|docs?|python[\w-]*)\/readme\.\w+$/i.test(f)))
     .slice(0, 5);
 
 /** Reads the guide out of git, never from checked-out files, so a link in the repo cannot escape. */
@@ -63,9 +64,18 @@ export async function fetchProject(repo: string, commit?: string): Promise<Proje
     let guide = await show(guidePath);
     if (guide.length <= MAX_GUIDE && !readGuide(guide, repo, "HEAD"))
       // Some READMEs only point to the file with the instructions.
-      for (const other of linkedGuides(guide, tree)) {
+      for (const queue = linkedGuides(guide, tree), seen = new Set(queue); queue.length > 0; ) {
+        const other = queue.shift()!;
         const text = await show(other);
-        if (text.length > MAX_GUIDE || !readGuide(text, repo, "HEAD")) continue;
+        if (text.length > MAX_GUIDE) continue;
+        if (!readGuide(text, repo, "HEAD")) {
+          // The manual may be a list of links itself.
+          for (const next of linkedGuides(text, tree, other)) if (seen.size < 10 && !seen.has(next)) {
+            queue.push(next);
+            seen.add(next);
+          }
+          continue;
+        }
         [guidePath, guide] = [other, text];
         break;
       }
@@ -170,6 +180,7 @@ function emit(run: Run, event: Unstamped): void {
 /** Tests the guide, fixes what it can, and starts over on new machines until nothing more can be fixed. */
 async function testAndFix(run: Run, original: Project, first: Project, commit: string, firstSteps: GuideStep[]): Promise<void> {
   const findings = new Findings();
+  const seen: MachineProblem[][] = [];
   const versions = [first];
   const outcomes = new Map<number, Outcome & { steps: GuideStep[] }>();
   const downloads = new Downloads();
@@ -181,6 +192,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       emit(run, { type: "attempt.started", attempt, ...(attempt > 0 && { steps: names(steps) }) });
       const problems = (await Promise.all(MACHINES.map((m) => testMachine(run, downloads, attempt, project, original, forMachine(steps, m), m, outcomes)))).filter((p) => p !== null);
       for (const p of problems) findings.add(attempt, p);
+      seen.push(problems);
       if (attempt === MAX_FIXES || Date.now() - run.startedAt > MAX_RUN_MINUTES * 60_000) break;
 
       const works = MACHINES.find((m) => !problems.some((p) => p.machine === m.id));
@@ -195,6 +207,9 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
       });
       const nextSteps = next === project ? null : read(next.files[next.guidePath]);
       if (!nextSteps) break;
+      // A change that a reader of the guide would not notice cannot give another result.
+      const unnoticed = Object.entries(next.files).every(([path, text]) => path === next.guidePath || text === project.files[path]) && JSON.stringify(nextSteps) === JSON.stringify(steps);
+      if (unnoticed || !keepsRuns(steps, nextSteps)) break;
       emit(run, { type: "fix.started" });
       versions.push(next);
       steps = nextSteps;
@@ -205,7 +220,7 @@ async function testAndFix(run: Run, original: Project, first: Project, commit: s
     await downloads.remove();
   }
 
-  const best = bestAttempt(run);
+  const best = bestAttempt(run, seen);
   run.report = {
     guidePath: original.guidePath,
     // Commands typed out from a picture are no fix by themselves.
@@ -263,11 +278,22 @@ export async function fixRound(
   return next;
 }
 
-/** The first attempt with the most working machines. One that breaks a machine that worked before never counts. */
-function bestAttempt(run: Run): number {
+/** What this test machine lacks. The guide got as far as it can here, unlike with a crash or a full disk, which may come at any time. */
+const LACKING = /^(This step needs a GPU|Could not reach |A download was refused|This machine does not have )/;
+
+/**
+ * The first attempt with the most working machines. One that breaks a machine that worked before never counts.
+ * When no attempt makes more machines work, the first one counts that has only things left which the machines lack.
+ */
+export function bestAttempt(run: Pick<Run, "plan" | "events">, problems: Pick<MachineProblem, "diagnosis" | "machine">[][]): number {
   const { attempts } = replay(run.plan, run.events);
   const works = attempts.map((a) => run.plan.machines.filter((m) => machineStatus(a, m.id) === "passed").map((m) => m.id));
-  return works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
+  const best = works.reduce((best, ids, i) => (ids.length > works[best].length && works[0].every((id) => ids.includes(id)) ? i : best), 0);
+  if (best > 0 || !problems[0]?.some((p) => p.diagnosis.kind !== "untested")) return best;
+  const further = attempts.findIndex(
+    (_, i) => i > 0 && works[0].every((id) => works[i].includes(id)) && problems[i]?.length > 0 && problems[i].every((p) => p.diagnosis.kind === "untested" && LACKING.test(p.diagnosis.title)),
+  );
+  return Math.max(further, 0);
 }
 
 /** A demo or training command that we stopped before it was done */
@@ -394,7 +420,7 @@ export async function testMachine(
           }
           const works = !failing && (outcome === "passed" || (outcome === "timeout" && step.kind === "run"));
           // A demo without its data, or one that only prints errors, shows nothing, even when it ends without an error code.
-          const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? hiddenError(log.slice(from), python)) : null;
+          const broken = works && step.kind === "run" ? (failedDownload(log.slice(from)) ?? (/\.sh\b/.test(command) ? emptyHanded(log.slice(from)) : null) ?? hiddenError(log.slice(from), python)) : null;
           if (outcome === "passed" && !broken) continue;
           if (works && !broken) {
             write("success", `Still running without an error after ${limit / 60} minutes, not counting downloads, so it was stopped here.`);

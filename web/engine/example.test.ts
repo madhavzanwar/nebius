@@ -15,6 +15,9 @@ describe("telling a whole example from a part of one", () => {
 
   it("notices what an excerpt leaves out", () => {
     expect(namesMissing("from einops import reduce\ny = reduce(images, 'b c -> b', 'mean')")).toEqual(["images"]);
+    expect(namesMissing("from a import Cam\nwith Cam(model=model,\n  layers=layers, size=3) as cam:\n  cam(x=1)")).toEqual(["model", "layers"]);
+    expect(namesMissing("from a import f, model\nsize = 3\nf(model=model, size=size, n=size)")).toEqual([]);
+    expect(isPart("from a import f\nx = # your picture\nf(x)")).toBe(true);
     expect(isPart("from x.torch import Layer\nfrom x.tensorflow import Layer")).toBe(true);
     expect(isPart("from a import f\n=> from a.b import f")).toBe(true);
   });

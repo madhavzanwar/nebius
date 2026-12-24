@@ -157,6 +157,8 @@ export class Container {
       ...extraHosts().flatMap((pair) => ["--add-host", pair.replace("=", ":")]),
       ...Object.entries(ENV).flatMap(([k, v]) => ["--env", `${k}=${v}`]),
       ...(ca ? ["--volume", `${ca}:/usr/local/share/ca-certificates/extra.crt:ro`, "--env", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "--env", "REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt"] : []),
+      // uv does not read the settings of pip.
+      ...(pipIndex() ? ["--env", `UV_DEFAULT_INDEX=${pipIndex()}`, "--env", "UV_NO_CACHE=1"] : []),
       // The container removes itself even if this server dies.
       machine.image, "sleep", "7200",
     ]);

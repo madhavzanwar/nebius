@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
+import { emptyHanded, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
 import { diffLines } from "@/lib/diff";
-import { afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
+import { bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
-import { forMachine, guidePython, packageName, readGuide, withFiles, withImport } from "./guide";
+import { forMachine, guidePython, keepsRuns, packageName, readGuide, withFiles, withImport } from "./guide";
 import { Container, Downloads, isDownloading, MACHINES } from "./machine";
 import { networkRules } from "./network";
 import { findPictures } from "./pictures";
@@ -83,6 +83,10 @@ describe("reading a guide", () => {
 
   it("finds the file with the instructions when the README only points to it", () => {
     expect(linkedGuides("See [here](./DEVELOPERS.md), [who](CONTRIBUTORS.md) and [b](docs/INSTALL.md#x).", ["DEVELOPERS.md", "CONTRIBUTORS.md"])).toEqual(["DEVELOPERS.md"]);
+    const tree = ["manual/README.md", "python_bindings/README.md", "java/README.md", "manual/install.md"];
+    expect(linkedGuides("All is [on this page](/manual/README.md).", tree)).toEqual(["manual/README.md"]);
+    expect(linkedGuides("[Python](/python_bindings/README.md), [Java](/java/README.md), [install](install.md), [up](../../../etc/install.md)", tree, "manual/README.md")).toEqual(["python_bindings/README.md", "manual/install.md"]);
+    expect(readGuide(block("mkdir data/DATASET_NAME\npython main.py --dataset DATASET_NAME"), "a/b", "c")).toBeNull();
   });
 
   it("follows indented commands and ignores a table of contents", () => {
@@ -424,6 +428,123 @@ describe("fixing a guide", () => {
   it("upgrades pip before an install that stands in a sentence", () => {
     const fixed = fix("# Install\n\n**Using pip**:\n`pip install tiny-model[audio]` (or plain `pip install tiny-model`)\n", "pip install tiny-model[audio]", "    assert len(weights) == expected_node_count")!;
     expect(fixed.commands.filter((c) => / install /.test(c))).toEqual(["pip install --upgrade pip", "pip install tiny-model[audio]"]);
+  });
+
+  it("reads what the guides of new projects taught us", () => {
+    const commands = (guide: string) => read(guide).slice(2).map((s) => s.commands.join("; "));
+    // Conda comes first, and pip is in a section of its own.
+    expect(commands(`## Anaconda\n${block("conda config --add channels conda-forge\nconda install tiny-model")}\n## pip\n${block("pip install tiny-model")}\n## Use\n${block("python a.py")}`)).toEqual(["pip install tiny-model", "python a.py"]);
+    // The sentence that leads to a command names what that command needs.
+    expect(commands(`## Use\n${block('pip install "tiny-model[gui]"')}\n1. The API needs more. Install it with \`pip install -U "tiny-model[api]"\` and run\n${block("python -m tiny.api")}`)).toEqual(['pip install "tiny-model[gui]"', 'pip install -U "tiny-model[api]"', "python -m tiny.api"]);
+    expect(commands(block("curl -X POST --data 'ABC' https://api.example.com/\npip install tiny-model  # latest release, OR:\npip install git+https://github.com/acme/tiny-model\npython a.py"))).toEqual(["pip install tiny-model", "python a.py"]);
+    // Only the reader knows where the data is.
+    expect(readGuide(block("export DATA=/path/to/data\npython train.py --data $DATA"), "a/b", "c")).toBeNull();
+    expect(readGuide(block("python train.py --data $GLUE_DIR"), "a/b", "c")).toBeNull();
+    expect(commands(block("export OUT=out\npython train.py --out $OUT"))).toEqual(["export OUT=out; python train.py --out $OUT"]);
+  });
+
+  it("brings uv for guides that expect it", () => {
+    const steps = read(`${block("uv add tiny-model")}\n${block("import tiny\nprint(tiny.x)", "python")}`);
+    expect(steps.map((s) => s.name)).toEqual(["Start in an empty folder", "Create environment", "Install uv", "Install tiny-model", "Run the example code"]);
+    expect(steps[2].commands).toContain("uv init --bare --name work");
+    expect(read(`${block("uv add tiny-model\nuv run --with tiny-model python -c 'import tiny'")}\n${block("import tiny\nprint(tiny.x)", "python")}`).map((s) => s.name).at(-1)).toBe("Run the example code");
+    expect(read(block("pip install uv\nuv sync\nuv run a.py")).flatMap((s) => s.commands).join()).not.toContain("~/uv");
+    expect(read(block("uv sync\nuv run a.py"))[2].commands.join()).not.toContain("UV_PROJECT_ENVIRONMENT");
+  });
+
+  it("fixes what the errors of new projects say", () => {
+    const fix = (guide: string, text: string, more: Partial<Project> = {}) => {
+      const steps = read(guide);
+      const step = steps.at(-1)!;
+      const log = [{ level: "error" as const, text }];
+      return proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [], ...more }, { diagnosis: diagnose(log, "3.12"), step, command: step.commands.at(-1)!, log }, steps)?.files["README.md"] ?? null;
+    };
+    const missing = (name: string) => `ModuleNotFoundError: No module named '${name}'`;
+    const long = block("python train.py \\\n  --size 2 \\\n  --fast");
+    expect(fix(long, missing("numpy"))).toContain(`pip install numpy\n\`\`\`\n\n${long}`);
+    // The project's own list for conda knows the package. Nothing else would allow an unknown name.
+    expect(fix(block("python main.py"), missing("atari_py"))).toBeNull();
+    expect(fix(block("python main.py"), missing("atari_py"), { evidence: { "environment.yml": "name: x\ndependencies:\n  - pytorch\n  - pip:\n    - atari-py\n" } })).toContain("pip install atari-py");
+    const asks = (name: string) => `Tiny needs another package. Install with: pip install ${name}`;
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("tiny[mcp]"))).toContain('pip install "tiny[mcp]"');
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil[mcp]"))).toBeNull();
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("evil"))).toBeNull();
+    expect(fix(`For data setup, run \`./getdata.sh\`.\n\n${block("python main.py")}`, "    assert os.path.exists(path)")).toContain("./getdata.sh\n\`\`\`\n\n");
+    expect(fix("Run it:\n\n+ `python main.py --size 2` trains it\n\nGet the data set up with `./getdata.sh`.", "    assert os.path.exists(path)")).toContain("Download the data first:\n\n```bash\n./getdata.sh");
+    // The guide's own install takes the extra. A line of its own would look like an optional one.
+    expect(fix(block("pip install tiny\npython -m tiny.server"), asks("tiny[mcp]"))).not.toMatch(/pip install tiny\n/);
+    expect(fix(block("pip install tiny\npython a.py"), "      error: [Errno 2] No such file or directory: 'cmake'")).toContain("sudo apt-get install -y cmake");
+    expect(diagnose([{ level: "error", text: `      raw_output = subprocess.check_output([cuda_dir + "/bin/nvcc", "-V"])` }, { level: "error", text: "TypeError: unsupported operand" }], "3.12").title).toBe("This step needs a GPU");
+    expect(diagnose([{ level: "output", text: "x.py:3: UserWarning: Failed to initialize NumPy: No module named 'numpy'" }, { level: "error", text: "TypeError: missing dim_head" }], "3.12").text).toBe("TypeError: missing dim_head");
+    expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
+    expect(diagnose([{ level: "error", text: "AttributeError: module 'tensorflow._api.v1.compat.v2' has no attribute '__internal__'" }], "3.7").rule).toBe("keras-too-new");
+    expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
+  it("notices a script that fetched nothing, and an old gym", () => {
+    const lines = (...text: string[]) => text.map((t) => ({ level: "output" as const, text: t }));
+    expect(emptyHanded(lines("- Downloading", "unzip:  cannot find or open a.zip, a.zip.zip or a.zip.ZIP."))!.kind).toBe("untested");
+    expect(emptyHanded(lines("mv is fine", "done"))).toBeNull();
+    expect(fix(block("pip install gym\npython a.py"), "a.py", "AttributeError: 'CartPoleEnv' object has no attribute 'seed'")!.commands.join()).toContain("gym<0.26");
+  });
+
+  it("never lets a change drop what the guide runs", () => {
+    const guide = "Run it:\n\n+ `python main.py --size 2` trains it\n\nGet the data set up with `./getdata.sh`.";
+    const fetched = `${block("./getdata.sh")}\n${guide}`;
+    expect(read(fetched).map((s) => s.name)).toEqual(expect.arrayContaining(["Run getdata.sh", "Run main.py"]));
+    expect(keepsRuns(read(guide), read(fetched))).toBe(true);
+    expect(keepsRuns(read(block("python a.py\npython b.py")), read(block("python a.py")))).toBe(false);
+    expect(keepsRuns(read(block("python a.py\npython a.py --x")), read(block("python a.py")))).toBe(false);
+  });
+
+  it("limits a package when its own error names the version", () => {
+    const guide = block("pip install tiny\npython a.py");
+    const error = "ModuleNotFoundError: No module named 'mcp.server.fastmcp'. This is mcp 2.x; see the guide or pin 'mcp<2' to keep running v1 code.";
+    expect(fix(guide, "a.py", error)!.commands).toEqual(expect.arrayContaining(["pip install tiny", 'pip install "mcp<2"', "python a.py"]));
+    expect(fix(guide, "a.py", error.replace("pin 'mcp<2'", "pin 'evil<2'"))).toBeNull();
+  });
+
+  it("lets pip build a package where it finds what the guide installed before", () => {
+    const guide = block("pip install torch\npip install fast-layers\npython a.py");
+    const steps = read(guide);
+    const log = ["  Getting requirements to build wheel: started", "      ModuleNotFoundError: No module named 'torch'"].map((text) => ({ level: "error" as const, text }));
+    const step = steps.find((s) => s.name === "Install fast-layers")!;
+    const problem = { diagnosis: diagnose(log, "3.12"), step, command: "pip install fast-layers", log };
+    expect(proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [] }, problem, steps)!.files["README.md"]).toContain("pip install torch\npip install setuptools wheel\npip install --no-build-isolation fast-layers\n");
+  });
+
+  it("reads and fixes the plain blocks of reStructuredText", () => {
+    const guide = "Tiny\n====\n\nInstall it with pip::\n\n  pip install tiny-model\n\nThen::\n\n  python a.py\n\nDone.\n";
+    const steps = read(guide);
+    expect(steps.slice(2).map((s) => s.commands.at(-1))).toEqual(["pip install tiny-model", "python a.py"]);
+    const alone = "Run it\nlike this::\n\n  python a.py\n";
+    const log = [{ level: "error" as const, text: "ModuleNotFoundError: No module named 'numpy'" }];
+    const problem = { diagnosis: diagnose(log, "3.12"), step: read(alone).at(-1)!, command: "python a.py", log };
+    const fixed = proposeFix({ guidePath: "README.rst", files: { "README.rst": alone }, tree: [] }, problem, read(alone))!.files["README.rst"];
+    expect(fixed).toBe(`Install the packages it needs first:\n\n.. code-block:: bash\n\n  pip install numpy\n\n${alone}`);
+    expect(read(fixed).slice(2).map((s) => s.commands.at(-1))).toEqual(["pip install numpy", "python a.py"]);
+    expect(read("Use `std::vector`:\n\n    $ python a.py\n").at(-1)!.commands).toEqual(["python a.py"]);
+  });
+
+  it("recommends a fix that only a missing GPU keeps from finishing, but not one that a crash stopped", () => {
+    const machines = [{ id: "a", python: "3.10", os: "x", gpu: null }, { id: "b", python: "3.12", os: "y", gpu: null }];
+    const plan = { id: "r", repo: "a/b", commit: "c", machines, steps: [{ id: "s1", name: "Run a.py" }] };
+    const best = (second: "untested" | "failed", title: string) => {
+      const status = ["failed", second] as const;
+      const events = status.flatMap((s, attempt) => [
+        { t: attempt, type: "attempt.started" as const, attempt },
+        ...machines.flatMap((m) => [
+          { t: attempt, type: "step.started" as const, attempt, machine: m.id, step: "s1" },
+          { t: attempt, type: "step.finished" as const, attempt, machine: m.id, step: "s1", status: s },
+        ]),
+      ]);
+      const seen = (kind: "guide" | "untested", t: string) => machines.map((m) => ({ machine: m.id, diagnosis: { kind, title: t, rule: "other" as const, cause: "", fix: "", text: "" } }));
+      return bestAttempt({ plan, events }, [seen("guide", "The guide never installs torch"), seen(second === "failed" ? "guide" : "untested", title)]);
+    };
+    expect(best("untested", "This step needs a GPU")).toBe(1);
+    expect(best("untested", "The test machine stopped working")).toBe(0);
+    expect(best("untested", "The test machine was too small")).toBe(0);
+    expect(best("failed", "The guide never installs numpy")).toBe(0);
   });
 
   it("brings Keras 2 back for code that Keras 3 broke", () => {
