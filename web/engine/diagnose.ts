@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "numpy-scalar" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
@@ -47,6 +47,9 @@ export const REMOVED_PARTS: Record<string, { name: string; limit: string; python
 export const NUMPY_ALIAS = /^(float|int|bool|object|str|complex|long|unicode)$/;
 
 /** The first rule that matches wins, so exact causes come before general ones. */
+/** TensorFlow says at every start whether it finds a GPU, and then goes on without one */
+const LOOKS_FOR_GPU = /\btensorflow\/\S*\/(?:dso_loader|cuda_\w+|gpu_device)\.cc:/;
+
 const RULES: Rule[] = [
   {
     pattern: /RuntimeError: "\w+" not implemented for 'Half'/,
@@ -120,6 +123,15 @@ const RULES: Rule[] = [
       title: `Ubuntu no longer has the package ${m[1]}`,
       cause: "The system package was renamed or removed in current Ubuntu versions.",
       fix: "Replace it with the current package name.",
+    }),
+  },
+  {
+    pattern: /\w+\.py: error: the following arguments are required: (.+)/,
+    kind: "guide",
+    explain: (m) => ({
+      title: "The guide's command leaves out required options",
+      cause: `The program does not start without ${m[1].trim()}.`,
+      fix: "Show the whole command in the guide.",
     }),
   },
   {
@@ -310,6 +322,16 @@ const RULES: Rule[] = [
       cause: `It uses ${m[1]}, which ${REMOVED_PARTS[m[1]].name} ${REMOVED_PARTS[m[1]].limit} removed. The guide does not limit the version.`,
       fix: `Install a ${REMOVED_PARTS[m[1]].name} version before ${REMOVED_PARTS[m[1]].limit}.`,
       range: `<${REMOVED_PARTS[m[1]].pythonBelow}`,
+    }),
+  },
+  {
+    pattern: /TypeError: only 0-dimensional arrays can be converted to Python scalars/,
+    kind: "guide",
+    name: "numpy-scalar",
+    explain: () => ({
+      title: "The code does not work with NumPy 2.4",
+      cause: "It uses an array with one number as a plain number. NumPy allowed that until version 2.3, and the guide does not limit the version.",
+      fix: "Install a NumPy version before 2.4.",
     }),
   },
   {
@@ -565,7 +587,7 @@ const MAX_LINE = 500;
 
 export function diagnose(log: LogLine[], python: string): Diagnosis {
   // The start of a line says what is wrong. Searching all of a very long one takes too long.
-  const output = log.filter((l) => l.level !== "command").map((l) => l.text.slice(0, MAX_LINE));
+  const output = log.filter((l) => l.level !== "command" && !LOOKS_FOR_GPU.test(l.text)).map((l) => l.text.slice(0, MAX_LINE));
   const first = oldPin(output, python) ?? failedDownload(log);
   if (first) return first;
   for (const rule of RULES) {

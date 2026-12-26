@@ -408,6 +408,14 @@ export async function testMachine(
           const state = container.state;
           from = 0;
           let outcome = await follow();
+          if (outcome === "failed" && /\bapt(-get)?\s/.test(typed) && log.some((l) => /^E: Failed to fetch .*\b404\b/.test(l.text))) {
+            // Our image is older than Ubuntu's latest packages, which says nothing about the guide.
+            write("output", "The package list of this machine was out of date. It was updated, and the command runs again.");
+            await container.exec("sudo apt-get update", 300, () => {});
+            from = log.length;
+            write("command", command);
+            outcome = await follow();
+          }
           if (outcome === "failed" && cutShort && !cutShort.repeated) {
             const missing = diagnose(log, python);
             if (afterCut(missing, cutShort) !== missing && missing.subject && (await finishCut(container, cutShort, missing.subject, write))) {

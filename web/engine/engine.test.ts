@@ -42,6 +42,39 @@ describe("reading a guide", () => {
     expect(read(guide).flatMap((s) => s.commands)).toContain("sudo apt-get install cmake");
   });
 
+  it("leaves out a block that the guide calls optional", () => {
+    const guide = `## Installation\n${block("pip install tiny-model")}\nFor better graphs, you can optionally install plots.\n\nThis can cause problems.\n\n${block("sudo apt install graphviz\npip install plots")}\n## Usage\n${block("python -m tiny_model.demo")}`;
+    expect(read(guide).flatMap((s) => s.commands)).not.toContain("pip install plots");
+    expect(read(guide.replace("optionally ", "now ")).flatMap((s) => s.commands)).toContain("pip install plots");
+  });
+
+  it("limits a package in the guide when the source and its lists are not used", () => {
+    const guide = `## Installation\n${block("pip install tiny-model")}`;
+    const steps = read(guide);
+    const step = steps.at(-1)!;
+    const log = [{ level: "error" as const, text: "ModuleNotFoundError: No module named 'torchvision.transforms.functional_tensor'" }];
+    const fixed = proposeFix({ guidePath: "README.md", files: { "README.md": guide, "requirements.txt": "torchvision\n" }, tree: [] }, { diagnosis: diagnose(log, "3.10"), step, command: step.commands.at(-1)!, log }, steps)!;
+    expect(Object.keys(fixed.files)).toEqual(["README.md"]);
+    expect(fixed.files["README.md"]).toContain("torchvision<0.17");
+  });
+
+  it("keeps NumPy before 2.4 for code that uses a small array as a number", () => {
+    const guide = `## Installation\n${block("pip install tiny-model")}\n## Usage\n${block("python -m tiny_model.demo")}`;
+    const steps = read(guide);
+    const step = steps.at(-1)!;
+    const log = ["TypeError: only 0-dimensional arrays can be converted to Python scalars", "ValueError: setting an array element with a sequence."].map((text) => ({ level: "error" as const, text }));
+    const fixed = proposeFix({ guidePath: "README.md", files: { "README.md": guide }, tree: [] }, { diagnosis: diagnose(log, "3.12"), step, command: step.commands.at(-1)!, log }, steps)!;
+    expect(fixed.files["README.md"]).toContain('pip install "numpy<2.4"');
+  });
+
+  it("does not take TensorFlow's look for a GPU as a need for one", () => {
+    const line = "2026-12-26 15:42:00.750947: I tensorflow/stream_executor/platform/default/dso_loader.cc:53] Could not dlopen library 'libcuda.so.1'; dlerror: libcuda.so.1: cannot open shared object file";
+    const texts = (list: string[]) => diagnose(list.map((text) => ({ level: "output" as const, text })), "3.7");
+    expect(texts([line, "ModuleNotFoundError: No module named 'atari_py'"])).toMatchObject({ rule: "missing-module", subject: "atari_py" });
+    expect(texts(["ImportError: libcuda.so.1: cannot open shared object file"]).title).toBe("This step needs a GPU");
+    expect(texts(["main.py: error: the following arguments are required: --dataset, --dataroot"])).toMatchObject({ kind: "guide", cause: expect.stringContaining("--dataroot") });
+  });
+
   it("never takes a command that only looks around as proof that the project works", () => {
     const steps = (body: string) => read(block(`pip install tiny-model\n${body}\npython b.py`)).slice(2).map((s) => s.name);
     const none = steps("");

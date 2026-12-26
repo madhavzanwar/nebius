@@ -1,7 +1,7 @@
 import { posix as path } from "node:path";
 import type { LogLine } from "@/lib/run";
 import { type Diagnosis, NUMPY_ALIAS, REMOVED_PARTS } from "./diagnose";
-import { ENV_TOOL, type GuideStep, guidePython, isRst } from "./guide";
+import { EMPTY_FOLDER, ENV_TOOL, type GuideStep, guidePython, isRst } from "./guide";
 import { choosePython } from "./python";
 
 /** The texts a fix may change: the guide and the dependency lists. Never the project's code. */
@@ -232,8 +232,9 @@ export function newerThan(here: Map<string, string>, worked: Map<string, string>
   }));
 }
 
-/** With `pip install git+https://…` the lists come from that address, so a change to the files here would not be tested. */
-const fromAddress = (steps: GuideStep[]) => steps.some((s) => s.commands.some((c) => /\bpip3? install\b.*\bgit\+/.test(c)));
+/** With `pip install git+https://…` or a published package the lists come from there, so a change to the files here would not be tested. */
+const fromAddress = (steps: GuideStep[]) =>
+  steps.some((s) => s.commands.some((c) => /\bpip3? install\b.*\bgit\+/.test(c))) || steps[0]?.commands[0] === EMPTY_FOLDER;
 
 /** Limits a package where the project asks for it without a limit of its own. */
 function limitPackage(project: Project, problem: Problem, steps: GuideStep[], name: string, limit: string, pythonBelow?: string): Fix | null {
@@ -561,6 +562,8 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return NUMPY_ALIAS.test(subject ?? "")
         ? limitNumpy(project, problem, steps, "1.24", "3.12")
         : limitNumpy(project, problem, steps, "2");
+    case "numpy-scalar":
+      return limitNumpy(project, problem, steps, "2.4");
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
 
