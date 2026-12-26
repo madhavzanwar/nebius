@@ -212,6 +212,9 @@ const isShell = (body: string) => contentOf(body).length > 0 && contentOf(body).
 const isRequirements = (body: string) =>
   contentOf(body).every((l) => /^\s*[A-Za-z][\w.-]*(\[[\w,-]+\])?\s*([=<>~!]=?\s*\d[\w.*]*(\s*,\s*[=<>~!]=?\s*\d[\w.*]*)*)?\s*$/.test(l)) && /[=<>~]=\s*\d/.test(body);
 
+/** The first command when the guide installs the published package and the source is not there */
+export const EMPTY_FOLDER = "mkdir ~/work";
+
 /** Longer lines are not read, because the patterns need too much time for them. */
 export const MAX_LINE = 4000;
 
@@ -220,11 +223,13 @@ function readSections(markdown: string): Section[] {
   const current = () => sections[sections.length - 1];
   /** The text just before a block starts with "or" */
   let alternative = false;
+  /** The next block belongs to "you can optionally install", even when notes stand in between */
+  let optional = false;
   let newParagraph = true;
   /** The installs in the sentence just before a block, as in "Install it with `pip install tiny[api]` and run" */
   let leading: Command[] = [];
   const add = (texts: string[]) => {
-    const commands = texts.map((text): Command => ({ text, kind: classify(text), ...(alternative && { alternative }) }));
+    const commands = texts.map((text): Command => ({ text, kind: classify(text), ...((alternative || optional) && { alternative: true }) }));
     if (commands[0]?.kind === "run" && !alternative) for (const c of leading) Object.assign(c, { inline: false, leads: true });
     leading = [];
     current().commands.push(...commands);
@@ -253,6 +258,7 @@ function readSections(markdown: string): Section[] {
           current().commands.push({ text: exampleCommand(body), kind: "run" });
         fence = null;
         alternative = false;
+        optional = false;
         newParagraph = true;
       } else fence.lines.push(line);
       continue;
@@ -281,6 +287,7 @@ function readSections(markdown: string): Section[] {
     if (heading) {
       sections.push({ heading: heading[1], commands: [] });
       alternative = false;
+      optional = false;
       newParagraph = true;
       continue;
     }
@@ -290,6 +297,7 @@ function readSections(markdown: string): Section[] {
       alternative = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?[*_]*(or|alternatively|otherwise|to (update|upgrade))\b/i.test(line);
       newParagraph = false;
     }
+    if (/\byou can optionally install\b/i.test(line)) optional = true;
     // "First `pip install pytest`, then:" is part of the guide too.
     for (const [, text] of line.matchAll(/`+((?:sudo )?pip3? install [^`]+)`/g)) {
       const command: Command = { text: text.trim(), kind: "install", inline: true };
@@ -510,7 +518,7 @@ export function readGuide(markdown: string, repo: string, commit: string, pypiNa
       ? {
           name: "Start in an empty folder",
           kind: "setup",
-          commands: ["mkdir ~/work", "cd ~/work"],
+          commands: [EMPTY_FOLDER, "cd ~/work"],
           note: "The guide installs the published package, so the source is not needed.",
         }
       : {

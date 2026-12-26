@@ -47,6 +47,9 @@ export const REMOVED_PARTS: Record<string, { name: string; limit: string; python
 export const NUMPY_ALIAS = /^(float|int|bool|object|str|complex|long|unicode)$/;
 
 /** The first rule that matches wins, so exact causes come before general ones. */
+/** TensorFlow says at every start whether it finds a GPU, and then goes on without one */
+const LOOKS_FOR_GPU = /\btensorflow\/\S*\/(?:dso_loader|cuda_\w+|gpu_device)\.cc:/;
+
 const RULES: Rule[] = [
   {
     pattern: /RuntimeError: "\w+" not implemented for 'Half'/,
@@ -120,6 +123,15 @@ const RULES: Rule[] = [
       title: `Ubuntu no longer has the package ${m[1]}`,
       cause: "The system package was renamed or removed in current Ubuntu versions.",
       fix: "Replace it with the current package name.",
+    }),
+  },
+  {
+    pattern: /\w+\.py: error: the following arguments are required: (.+)/,
+    kind: "guide",
+    explain: (m) => ({
+      title: "The guide's command leaves out required options",
+      cause: `The program does not start without ${m[1].trim()}.`,
+      fix: "Show the whole command in the guide.",
     }),
   },
   {
@@ -565,7 +577,7 @@ const MAX_LINE = 500;
 
 export function diagnose(log: LogLine[], python: string): Diagnosis {
   // The start of a line says what is wrong. Searching all of a very long one takes too long.
-  const output = log.filter((l) => l.level !== "command").map((l) => l.text.slice(0, MAX_LINE));
+  const output = log.filter((l) => l.level !== "command" && !LOOKS_FOR_GPU.test(l.text)).map((l) => l.text.slice(0, MAX_LINE));
   const first = oldPin(output, python) ?? failedDownload(log);
   if (first) return first;
   for (const rule of RULES) {
