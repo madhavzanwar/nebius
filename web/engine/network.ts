@@ -75,7 +75,17 @@ export function guardNetwork(openings: Opening[]): Promise<void> {
       ]);
     await run("docker", ["run", "--rm", "--network", "host", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", GUARD_IMAGE, "sh", "-c", networkRules(openings)]);
   };
-  const next = last.catch(() => {}).then(set);
+  // Another server on this computer may be changing the rules at the same moment.
+  const retry = async () => {
+    for (let left = 3; ; left--)
+      try {
+        return await set();
+      } catch (error) {
+        if (left === 0) throw error;
+        await new Promise((done) => setTimeout(done, 500 + Math.random() * 1500));
+      }
+  };
+  const next = last.catch(() => {}).then(retry);
   last = next;
   return next;
 }

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { buttonClass } from "@/components/ui";
 
+export const metadata = { title: "Page not found" };
+
 export default function NotFound() {
   return (
     <main id="content" className="page py-[72px]">

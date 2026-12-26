@@ -35,7 +35,7 @@ const REPEAT_LIMIT = RUN_LIMIT * 5;
 /** Files that a README names as the place with its instructions, such as `See [INSTALL.md](docs/INSTALL.md)`. */
 export const linkedGuides = (readme: string, tree: string[], from = ""): string[] =>
   // A link that starts with / counts from the top of the project, and any other from the folder of the file with the link.
-  [...new Set([...readme.matchAll(/\]\(([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => (m[1].startsWith("/") ? path.posix.normalize(m[1].slice(1)) : path.posix.join(path.posix.dirname(from), m[1]))))]
+  [...new Set([...readme.replace(/\]\(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[\w.-]+\//g, "](/").matchAll(/\]\(([\w./-]+\.(?:md|rst))(?:#[^)]*)?\)/g)].map((m) => (m[1].startsWith("/") ? path.posix.normalize(m[1].slice(1)) : path.posix.join(path.posix.dirname(from), m[1]))))]
     .filter((f) => tree.includes(f) && f !== from && (/install|develop|start|setup|usage|guide/i.test(f.split("/").pop()!) || /(^|\/)(manual|docs?|python[\w-]*)\/readme\.\w+$/i.test(f)))
     .slice(0, 5);
 
@@ -306,6 +306,12 @@ interface CutShort {
   repeated?: string;
 }
 
+/** An example that starts more Python processes needs a file, because each of them reads the code again. */
+export const asFile = (command: string): string => {
+  const code = command.match(/^python3 - <<'END_OF_EXAMPLE'\n([\s\S]*\nEND_OF_EXAMPLE)$/)?.[1];
+  return code && /\bspawn\b|\bmultiprocessing\b|\bnum_workers\b/.test(code) ? `cat > guide_example.py <<'END_OF_EXAMPLE'\n${code}\npython3 guide_example.py` : command;
+};
+
 /** A file that is missing because we stopped the command that would have made it is not the guide's fault. */
 export function afterCut(found: Diagnosis, cutShort: Pick<CutShort, "name" | "repeated"> | null): Diagnosis {
   // Training makes models and data. A script that is missing was never there.
@@ -397,7 +403,7 @@ export async function testMachine(
           write("command", command);
           const limit = step.kind === "run" ? RUN_LIMIT : SETUP_LIMIT;
           // Many guides leave out sudo for apt. A reader adds it, so a missing sudo is not a fault.
-          const typed = command.replace(/^(?=apt(-get)?\s)/, "sudo ");
+          const typed = asFile(command.replace(/^(?=apt(-get)?\s)/, "sudo "));
           const follow = () => container!.exec(typed, limit, (text) => write(isErrorLine(text) ? "error" : "output", text), { longest: Math.max(limit, SETUP_LIMIT) });
           const state = container.state;
           from = 0;
@@ -440,7 +446,8 @@ export async function testMachine(
         if (step === steps[0]) {
           const changed = Object.keys(project.files).filter((path) => project.files[path] !== original.files[path]);
           for (const path of changed) {
-            const written = await container.exec(`cat > '${path}'`, 30, () => {}, { input: project.files[path] });
+            // A machine that starts in an empty folder has none of the project's folders.
+            const written = await container.exec(`mkdir -p "$(dirname '${path}')" && cat > '${path}'`, 30, () => {}, { input: project.files[path] });
             if (written !== "passed") throw new Error(`Could not write ${path}`);
           }
           if (changed.length > 0) write("output", `Put in the fixed version of ${changed.join(" and ")}.`);

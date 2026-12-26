@@ -58,7 +58,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /Torch not compiled with CUDA enabled|No CUDA GPUs are available|Found no NVIDIA driver|libcuda\.so|CUDA_HOME environment variable is not set|no NVIDIA GPU detected|Attempting to deserialize object on a CUDA device/i,
+    pattern: /Torch not compiled with CUDA enabled|No CUDA GPUs are available|Found no NVIDIA driver|libcuda\.so|CUDA_HOME environment variable is not set|no NVIDIA GPU detected|(?:need|require)s?\b[^.]{0,30}\b(?:NVIDIA|CUDA)\b[^.]{0,12} GPU|Attempting to deserialize object on a CUDA device/i,
     kind: "untested",
     explain: () => ({
       title: "This step needs a GPU",
@@ -143,6 +143,18 @@ const RULES: Rule[] = [
     }),
   },
   {
+    // Old packages read their own version this way while they are built.
+    pattern: /module 'configparser' has no attribute 'SafeConfigParser'/,
+    kind: "guide",
+    name: "python-range",
+    explain: (_, python) => ({
+      title: `A package does not install on Python ${python}`,
+      cause: "Its setup file uses a part of Python that version 3.12 removed.",
+      fix: "Create the environment with a Python version before 3.12.",
+      range: "<3.12",
+    }),
+  },
+  {
     pattern: /(?:only versions|requires a different Python: \S+ not in) '?([<>=!~][<>=!~\d.*, ]*\d(?:\.\*)?)/,
     kind: "guide",
     name: "python-range",
@@ -205,7 +217,7 @@ const RULES: Rule[] = [
     }),
   },
   {
-    pattern: /Argument\(s\) not recognized: \{'(lr|decay)'|(Keras 3) only supports V3 `\.keras` files/,
+    pattern: /Argument\(s\) not recognized: \{'(lr|decay)'|Layer count mismatch when loading weights from file|(Keras 3) only supports V3 `\.keras` files/,
     kind: "guide",
     name: "keras-3",
     explain: (m) => ({

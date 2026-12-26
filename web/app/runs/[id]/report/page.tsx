@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Comparison, resultTitle } from "@/components/comparison";
+import { Comparison, resultLine, resultTitle } from "@/components/comparison";
 import { CopyButton } from "@/components/copy-button";
 import { GuideDiff } from "@/components/guide-diff";
+import { WithCommands } from "@/components/with-commands";
 import { RunHeader } from "@/components/run-header";
 import { buttonClass } from "@/components/ui";
 import { findRun } from "@/engine/store";
 import { toPatch } from "@/lib/diff";
 import { countStatus, EXAMPLE_ID, machineName, passCount, replay } from "@/lib/run";
+import { commandsOf } from "@/lib/story";
 import { example } from "@/lib/example";
 
 async function load(id: string) {
@@ -18,7 +20,7 @@ async function load(id: string) {
 
 export async function generateMetadata({ params }: PageProps<"/runs/[id]/report">): Promise<Metadata> {
   const run = await load((await params).id);
-  return { title: run ? `Report: ${run.plan.repo}` : "Report not found" };
+  return run ? { title: `Report: ${run.plan.repo}`, description: resultLine(run) } : { title: "Report not found" };
 }
 
 export default async function ReportPage({ params }: PageProps<"/runs/[id]/report">) {
@@ -27,14 +29,16 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
   const { plan, report } = run;
   if (!run.done) redirect(`/runs/${plan.id}`);
 
-  const { attempts, best } = replay(plan, run.events);
+  const state = replay(plan, run.events);
+  const { attempts, best } = state;
+  const commands = commandsOf(state);
   const fixed = report.changes.length > 0;
   const more = fixed && passCount(plan, attempts[best!]) > passCount(plan, attempts[0]);
   const title = more
     ? `Working machines went from ${passCount(plan, attempts[0])} to ${passCount(plan, attempts[best!])} of ${plan.machines.length}`
     : fixed
       ? "The problems we found are fixed, but the test could not finish here"
-      : resultTitle(plan, attempts[0], "original");
+      : resultTitle(plan, attempts[0], 0);
   const unfinished = attempts.slice(1).some((a) => countStatus(plan, a, "untested") > 0);
   const machineList = (ids: string[]) =>
     ids.map((id) => machineName(plan.machines.find((m) => m.id === id)!)).join(" and ");
@@ -46,6 +50,9 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
         <RunHeader plan={plan} title={title}>
           {fixed ? (
             <>
+              <Link href={`/runs/${plan.id}`} className={buttonClass("quiet")}>
+                See the run
+              </Link>
               {guide && <CopyButton text={guide.after} label="Copy fixed guide" />}
               <CopyButton
                 text={report.changes.map((c) => toPatch(c.path, c.before, c.after)).join("")}
@@ -59,7 +66,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
             </Link>
           )}
         </RunHeader>
-        <Comparison plan={plan} attempts={attempts} />
+        <Comparison plan={plan} state={state} />
         {fixed && !more && (
           <p className="max-w-[80ch] text-muted">
             The fixed guide got past every problem of the original. What stops it now is something our test machine lacks, so run the last step yourself before you rely on it.
@@ -93,12 +100,19 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
                   )}
                   {!broken && <p className="text-caption text-info">Not tested, and not counted against the guide</p>}
                   <h3 className="font-semibold">{finding.title}</h3>
-                  <p className="mt-1.5 max-w-[60ch] text-muted">{finding.cause}</p>
+                  <p className="mt-1.5 max-w-[60ch] text-muted">
+                    <WithCommands commands={commands}>{finding.cause}</WithCommands>
+                  </p>
                   <p className="mt-3 max-w-[60ch]">
                     <span className={finding.outcome === "fixed" ? "font-medium text-pass" : "font-medium"}>
                       {finding.outcome === "fixed" ? "Fixed: " : finding.outcome === "partly" ? "Partly fixed: " : broken ? "Suggested fix: " : "Next: "}
                     </span>
-                    {finding.fix}
+                    <WithCommands commands={commands}>{finding.fix}</WithCommands>
+                    {fixed && finding.outcome === "fixed" && (
+                      <a href="#changes" className="mt-1 block w-fit py-1.5 text-info underline-offset-4 hover:underline pointer-coarse:py-3">
+                        See the changed lines<span className="sr-only">: {finding.title}</span>
+                      </a>
+                    )}
                   </p>
                 </div>
                 <div className="min-w-0">
@@ -116,7 +130,7 @@ export default async function ReportPage({ params }: PageProps<"/runs/[id]/repor
                   </p>
                   <Link
                     href={{ pathname: `/runs/${plan.id}`, query: { attempt, machine, step } }}
-                    className="mt-1 inline-block py-1.5 text-info underline-offset-4 hover:underline"
+                    className="mt-1 inline-block py-1.5 text-info underline-offset-4 hover:underline pointer-coarse:py-3"
                   >
                     Open this log<span className="sr-only">: {finding.title}</span>
                   </Link>

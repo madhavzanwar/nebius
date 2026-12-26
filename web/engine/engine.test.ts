@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyHanded, diagnose, diagnoseTimeout, failedDownload, hiddenError, isErrorLine, showsFailedTest } from "./diagnose";
 import { diffLines } from "@/lib/diff";
-import { bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
+import { asFile, bestAttempt, afterCut, fixRound, linkedGuides, startRun, testMachine } from "./engine";
 import { Findings } from "./findings";
 import { askNemotron } from "./nemotron";
 import { installedVersions, isStale, newerThan, pinsOf, type Problem, type Project, proposeFix } from "./fix";
@@ -34,6 +34,23 @@ describe("reading a guide", () => {
     expect(install(".. code:: bash\n\n    conda install tiny-model\n\nor via pip:\n\n.. code:: bash\n\n    pip install tiny-model\n")).toEqual(["pip install tiny-model"]);
     expect(install(`${block("# Ubuntu\nsudo apt install ffmpeg\n# Arch\nsudo pacman -S ffmpeg\n# Mac\nbrew install ffmpeg", "bash")}`)).toEqual(["sudo apt install ffmpeg"]);
     expect(install("<pre>pip install -r requirements.txt</pre>")).toEqual(["pip install -r requirements.txt"]);
+  });
+
+  it("keeps the environment that an earlier section makes", () => {
+    const guide = `### Ubuntu\n${block("python3 -m venv .venv\nsource .venv/bin/activate\npip install uv\nuv venv --seed --python 3.7 .venv-py37\nsource .venv-py37/bin/activate\nsudo apt-get install cmake")}\n## Installation\n${block("git clone https://github.com/acme/Tiny-Model\ncd Tiny-Model\npip install -e .")}\n## Test\n${block("pytest")}`;
+    expect(guidePython(read(guide))).toBe("3.7");
+    expect(read(guide).flatMap((s) => s.commands)).toContain("sudo apt-get install cmake");
+  });
+
+  it("never takes a command that only looks around as proof that the project works", () => {
+    const steps = (body: string) => read(block(`pip install tiny-model\n${body}\npython b.py`)).slice(2).map((s) => s.name);
+    const none = steps("");
+    for (const look of ["echo $PATH", "git checkout main", 'python -c "import torch; print(torch.__version__)"', "nvidia-smi", "python --version", "pip install --no-index", "python a.py [your-folder]"])
+      expect(steps(look), look).toEqual(none);
+    expect(steps('python -c "import tiny_model; tiny_model.go()"')).not.toEqual(none);
+    expect(steps("python a.py --size [1,2]")).toContain("Run a.py");
+    expect(steps("poetry add tiny-model")).toEqual(none);
+    expect(read(block("pip install tiny-model\necho hi > a.txt\npython b.py")).flatMap((s) => s.commands)).toContain("echo hi > a.txt");
   });
 
   it("keeps a variable with the command that uses it, and stops at a folder nobody can know", () => {
@@ -479,6 +496,18 @@ describe("fixing a guide", () => {
     expect(diagnose([{ level: "error", text: missing("keras.utils.generic_utils") }], "3.12").rule).toBe("tensorflow-1");
     expect(diagnose([{ level: "error", text: "AttributeError: module 'tensorflow._api.v1.compat.v2' has no attribute '__internal__'" }], "3.7").rule).toBe("keras-too-new");
     expect(diagnose([{ level: "error", text: "ERROR: HTTPConnectionPool(host='172.17.0.1', port=5000): Max retries exceeded" }], "3.12").kind).toBe("untested");
+  });
+
+  it("runs an example from a file when it starts more Python processes", () => {
+    const example = (code: string) => `python3 - <<'END_OF_EXAMPLE'\n${code}\nEND_OF_EXAMPLE`;
+    expect(asFile(example("mp.spawn(go)"))).toBe("cat > guide_example.py <<'END_OF_EXAMPLE'\nmp.spawn(go)\nEND_OF_EXAMPLE\npython3 guide_example.py");
+    expect(asFile(example("go()"))).toBe(example("go()"));
+  });
+
+  it("knows a GPU demand and a build that Python 3.12 broke", () => {
+    const of = (text: string) => diagnose([{ level: "error", text }], "3.12");
+    expect(of("AssertionError: You need to have an Nvidia GPU with CUDA installed.")!.title).toBe("This step needs a GPU");
+    expect(of("AttributeError: module 'configparser' has no attribute 'SafeConfigParser'")!.rule).toBe("python-range");
   });
 
   it("notices a script that fetched nothing, and an old gym", () => {

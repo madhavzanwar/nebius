@@ -1,17 +1,47 @@
-import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { Comparison } from "@/components/comparison";
+import { type Chapter, GuideStory } from "@/components/guide-story";
+import { LinkArrow } from "@/components/link-arrow";
 import { RepoForm } from "@/components/repo-form";
 import { buttonClass, RecordedTag } from "@/components/ui";
-import { replay } from "@/lib/run";
 import { example, recordedOn } from "@/lib/example";
+import { type Attempt, passCount, planOf, replay } from "@/lib/run";
+import { changeBefore, commandsOf } from "@/lib/story";
+
+const { plan, report, events } = example;
+const state = replay(plan, events);
+
+/** The table needs the results and times. The logs would make the page ten times as heavy. */
+const withoutLogs = (attempt: Attempt): Attempt =>
+  Object.fromEntries(
+    Object.entries(attempt).map(([machine, steps]) => [
+      machine,
+      Object.fromEntries(Object.entries(steps).map(([step, cell]) => [step, { ...cell, log: [] }])),
+    ]),
+  );
+
+const chapters = state.attempts.map((attempt, i): Chapter => {
+  const shown = planOf(plan, state, i);
+  const href = (machine: string, step: string) => `/runs/${plan.id}?${new URLSearchParams({ attempt: String(i), machine, step })}`;
+  const working = passCount(plan, attempt);
+  const [machine, step] = [plan.machines[0].id, shown.steps[shown.steps.length - 1].id];
+  return {
+    plan: shown,
+    attempt: withoutLogs(attempt),
+    working,
+    change: changeBefore(plan, state, report.findings, i),
+    proofs:
+      working === plan.machines.length
+        ? [{ title: "The project runs to the end", text: attempt[machine][step].log.at(-1)!.text, href: href(machine, step), works: true }]
+        : report.findings
+            .filter((f) => f.evidence.attempt === i)
+            .map(({ title, evidence }) => ({ title, text: evidence.text, href: href(evidence.machine, evidence.step), works: false })),
+  };
+});
 
 export default function Home() {
-  const { plan, report, events } = example;
-  const { attempts } = replay(plan, events);
   return (
-    <main id="content" className="page grid gap-12 py-12 sm:py-[72px]">
-      <div className="grid gap-x-16 gap-y-8 lg:grid-cols-2 lg:items-end">
+    <main id="content" className="page grid gap-10 py-8 sm:gap-12 sm:py-14">
+      <div className="grid gap-x-16 gap-y-6 lg:grid-cols-2 lg:items-end">
         <div>
           <h1 className="text-heading-sm font-semibold tracking-[-0.025em] sm:text-heading">
             Find out if a setup guide works, on machines that have never seen it
@@ -24,39 +54,29 @@ export default function Home() {
         <RepoForm />
       </div>
 
-      <section aria-labelledby="example-title" className="grid gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h2 id="example-title" translate="no" className="font-mono text-code font-medium break-all">
-              {plan.repo}
+      <section aria-labelledby="example-title" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted">
+              <span translate="no" className="font-mono text-code break-all">
+                {plan.repo}
+              </span>
+              <RecordedTag />
+              <span className="text-caption">{recordedOn}</span>
+            </p>
+            <h2 id="example-title" className="mt-1.5 text-title font-semibold tracking-[-0.01em]">
+              {state.best === 1 ? "One fix" : `${state.best} fixes`} took this guide from {chapters[0].working} to {chapters[state.best!].working} of {plan.machines.length} machines
             </h2>
-            <RecordedTag />
           </div>
           <Link href={`/runs/${plan.id}`} className={buttonClass()}>
-            Watch this run
-            <ArrowRight aria-hidden />
+            Watch the full run
+            <LinkArrow />
           </Link>
         </div>
-        <p className="text-muted">A real test from {recordedOn}. The table shows each version of the guide on each machine.</p>
-        <Comparison plan={plan} attempts={attempts} />
-        <ul className="mt-4 grid gap-x-16 gap-y-6 lg:grid-cols-3">
-          {report.findings.map(({ title, cause, fix, evidence: { attempt, machine, step } }) => (
-            <li key={title}>
-              <h3 className="font-semibold">{title}</h3>
-              <p className="mt-1 max-w-[60ch] text-muted">{cause}</p>
-              <p className="mt-2 max-w-[60ch]">
-                <span className="font-medium text-pass">Fixed: </span>
-                {fix}
-              </p>
-              <Link
-                href={{ pathname: `/runs/${plan.id}`, query: { attempt, machine, step } }}
-                className="mt-1 inline-block py-1.5 text-info underline-offset-4 hover:underline"
-              >
-                See it in the log<span className="sr-only">: {title}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <GuideStory chapters={chapters} commands={commandsOf(state)} />
+        <p className="text-caption text-muted">
+          These test machines have no GPU. A step that needs one is marked &ldquo;Not tested&rdquo; and never counts against the guide.
+        </p>
       </section>
     </main>
   );

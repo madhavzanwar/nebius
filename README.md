@@ -36,6 +36,7 @@ A container shares the kernel of its host. Before you open the server to the int
 | `TEST_MACHINE_RUNTIME` | Another Docker runtime for the machines, such as `runsc` from gVisor | Docker's own |
 | `TEST_MACHINE_CA` | Path to a CA bundle the machines should trust, for networks that re-sign HTTPS | none |
 | `TEST_MACHINE_PIP_INDEX` | Address of a pip mirror, such as proxpi or devpi, so big packages are fetched once | none |
+| `SITE_URL` | The public address of the site. Previews of shared links need it, already during the build | `http://localhost:3000` |
 | `TEST_MACHINE_HOSTS` | Fixed addresses for hosts that are only reachable through a relay, as `host=ip,host=ip` | none |
 
 Settings go in `web/.env.local`, which git ignores. Copy `web/.env.example` to start. The key stays on the server and never reaches the browser or a test machine. Check the key with `npm run nemotron`.
