@@ -1,7 +1,7 @@
 import type { FindingKind, LogLine } from "@/lib/run";
 
 export type RuleName =
-  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
+  | "managed-python" | "asks-install" | "asks-limit" | "old-pip" | "removed-part" | "numpy-abi" | "numpy-scalar" | "protobuf" | "sklearn-name" | "removed-module" | "setuptools" | "no-version" | "numpy-removed" | "numpy-ragged"
   | "package-mismatch" | "old-release" | "missing-module" | "missing-header" | "missing-library" | "missing-file" | "missing-program" | "apt-package" | "old-pin" | "python-range" | "tensorflow-1" | "tensorflow-2.3" | "keras-too-new" | "keras-3" | "no-set" | "other";
 
 export interface Diagnosis {
@@ -322,6 +322,16 @@ const RULES: Rule[] = [
       cause: `It uses ${m[1]}, which ${REMOVED_PARTS[m[1]].name} ${REMOVED_PARTS[m[1]].limit} removed. The guide does not limit the version.`,
       fix: `Install a ${REMOVED_PARTS[m[1]].name} version before ${REMOVED_PARTS[m[1]].limit}.`,
       range: `<${REMOVED_PARTS[m[1]].pythonBelow}`,
+    }),
+  },
+  {
+    pattern: /TypeError: only 0-dimensional arrays can be converted to Python scalars/,
+    kind: "guide",
+    name: "numpy-scalar",
+    explain: () => ({
+      title: "The code does not work with NumPy 2.4",
+      cause: "It uses an array with one number as a plain number. NumPy allowed that until version 2.3, and the guide does not limit the version.",
+      fix: "Install a NumPy version before 2.4.",
     }),
   },
   {

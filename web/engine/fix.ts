@@ -562,6 +562,8 @@ function smallFix(project: Project, problem: Problem, steps: GuideStep[]): Fix |
       return NUMPY_ALIAS.test(subject ?? "")
         ? limitNumpy(project, problem, steps, "1.24", "3.12")
         : limitNumpy(project, problem, steps, "2");
+    case "numpy-scalar":
+      return limitNumpy(project, problem, steps, "2.4");
     case "numpy-ragged":
       return limitNumpy(project, problem, steps, "1.24", "3.12");
 
